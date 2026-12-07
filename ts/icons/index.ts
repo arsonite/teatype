@@ -20,6 +20,7 @@ export { FlagTR } from './FlagTR';
 
 export { AddAboveIcon } from './AddAboveIcon';
 export { AddBelowIcon } from './AddBelowIcon';
+export { AnchorPlusIcon } from './AnchorPlusIcon';
 export { ArrowIcon } from './ArrowIcon';
 export { BackIcon } from './BackIcon';
 export { BookmarkIcon } from './BookmarkIcon';
