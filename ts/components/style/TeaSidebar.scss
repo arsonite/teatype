@@ -60,11 +60,10 @@
 
         background: var(--bg-primary);
         border-right: none;
-        // Its own layer from the start and no visibility switch: Safari on iOS sometimes leaves a sheet that
-        // comes in from hidden blank (just the background) until something repaints it
-        will-change: transform;
-        transform: translate3d(0, 0, 0);
-        transition: transform 300ms cubic-bezier(0.4, 0, 0.2, 1);
+        // The sheet only exists while it is open or on its way out (the component does not render it otherwise) and slides
+        // by a keyframe animation: Safari on iOS left a sheet that was kept off screen by a transform blank, or slow to
+        // paint, once it came in
+        animation: tea-sheet-in 280ms cubic-bezier(0.4, 0, 0.2, 1);
 
         &.tea-sidebar--expanded,
         &.tea-sidebar--collapsed {
@@ -72,7 +71,7 @@
         }
 
         &.tea-sidebar--collapsed {
-            transform: translate3d(-100%, 0, 0);
+            animation: tea-sheet-out 240ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
             pointer-events: none;
         }
     }
@@ -680,4 +679,24 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
+}
+
+@keyframes tea-sheet-in {
+    from {
+        transform: translateX(-100%);
+    }
+
+    to {
+        transform: translateX(0);
+    }
+}
+
+@keyframes tea-sheet-out {
+    from {
+        transform: translateX(0);
+    }
+
+    to {
+        transform: translateX(-100%);
+    }
 }

@@ -38,6 +38,7 @@ export { InfoIcon } from './InfoIcon';
 export { KeyboardIcon } from './KeyboardIcon';
 export { LinkIcon } from './LinkIcon';
 export { LockIcon } from './LockIcon';
+export { MenuIcon } from './MenuIcon';
 export { ModelsIcon } from './ModelsIcon';
 export { ModernSettingsIcon } from './ModernSettingsIcon';
 export { NoteIcon } from './NoteIcon';

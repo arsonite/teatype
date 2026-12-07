@@ -285,6 +285,21 @@ export const TeaSidebar: React.FC<iTeaSidebarProps> = ({
     };
     const showHub = hubHref !== false && isEmbedded();
 
+    // On a phone the sheet is only rendered while it is open and while it slides out again
+    const [leaving, setLeaving] = useState(false);
+    const [wasExpanded, setWasExpanded] = useState(expanded);
+    // Set while rendering, so there is no render between closing and sliding out where the sheet would be gone
+    if (wasExpanded !== expanded) {
+        setWasExpanded(expanded);
+        setLeaving(mobile && !expanded);
+    }
+    useEffect(() => {
+        if (!leaving) return;
+        const timer = setTimeout(() => setLeaving(false), 260);
+        return () => clearTimeout(timer);
+    }, [leaving]);
+    const sheetShown = !mobile || expanded || leaving;
+
     // A ref, so that a render during the swipe does not restart it
     const toggleRef = useRef(onToggle);
     toggleRef.current = onToggle;
@@ -313,63 +328,65 @@ export const TeaSidebar: React.FC<iTeaSidebarProps> = ({
 
     return (
         <TeaSidebarContext.Provider value={contextValue}>
-            <aside
-                className={`tea-sidebar ${expanded ? 'tea-sidebar--expanded' : 'tea-sidebar--collapsed'} ${
-                    mobile ? 'tea-sidebar--mobile' : ''
-                }`}
-                // The closed sheet is only moved off screen, nothing in it may be focused
-                inert={mobile && !expanded}
-                style={
-                    {
-                        '--tea-sidebar-expanded-width': `${expandedWidth}px`,
-                        '--tea-sidebar-collapsed-width': `${collapsedWidth}px`,
-                    } as React.CSSProperties
-                }
-            >
-                <div className='tea-sidebar__header'>
-                    {toggle}
-                    {typeof title === 'string' ? <h2 className='tea-sidebar__title'>{title}</h2> : title}
-                    {headerActions?.map((action) => (
-                        <TeaButton
-                            key={action.id}
-                            size='small'
-                            iconOnly
-                            disableRipple
-                            theme={ACTION_THEMES[action.variant || 'primary']}
-                            className='tea-sidebar__action'
-                            onClick={action.onClick}
-                            title={action.label}
-                        >
-                            {action.icon || <PlusIcon />}
-                        </TeaButton>
-                    ))}
-                </div>
-
-                <div className='tea-sidebar__content'>
-                    {children ? (
-                        children
-                    ) : sections ? (
-                        sections.map((section) => (
-                            <TeaSidebarSectionComponent
-                                key={section.id}
-                                section={section}
-                                onItemClick={(itemId) => onItemClick?.(section.id, itemId)}
-                                onItemDelete={(itemId) => onItemDelete?.(section.id, itemId)}
-                                showItemDelete={showItemDelete}
-                            />
-                        ))
-                    ) : (
-                        <div className='tea-sidebar__empty'>{emptyMessage}</div>
-                    )}
-                </div>
-
-                {(footer || showHub) && (
-                    <div className='tea-sidebar__footer'>
-                        {showHub && <TeaHubLink href={hubHref || undefined} />}
-                        {footer}
+            {sheetShown && (
+                <aside
+                    className={`tea-sidebar ${expanded ? 'tea-sidebar--expanded' : 'tea-sidebar--collapsed'} ${
+                        mobile ? 'tea-sidebar--mobile' : ''
+                    }`}
+                    // The closed sheet is only moved off screen, nothing in it may be focused
+                    inert={mobile && !expanded}
+                    style={
+                        {
+                            '--tea-sidebar-expanded-width': `${expandedWidth}px`,
+                            '--tea-sidebar-collapsed-width': `${collapsedWidth}px`,
+                        } as React.CSSProperties
+                    }
+                >
+                    <div className='tea-sidebar__header'>
+                        {toggle}
+                        {typeof title === 'string' ? <h2 className='tea-sidebar__title'>{title}</h2> : title}
+                        {headerActions?.map((action) => (
+                            <TeaButton
+                                key={action.id}
+                                size='small'
+                                iconOnly
+                                disableRipple
+                                theme={ACTION_THEMES[action.variant || 'primary']}
+                                className='tea-sidebar__action'
+                                onClick={action.onClick}
+                                title={action.label}
+                            >
+                                {action.icon || <PlusIcon />}
+                            </TeaButton>
+                        ))}
                     </div>
-                )}
-            </aside>
+
+                    <div className='tea-sidebar__content'>
+                        {children ? (
+                            children
+                        ) : sections ? (
+                            sections.map((section) => (
+                                <TeaSidebarSectionComponent
+                                    key={section.id}
+                                    section={section}
+                                    onItemClick={(itemId) => onItemClick?.(section.id, itemId)}
+                                    onItemDelete={(itemId) => onItemDelete?.(section.id, itemId)}
+                                    showItemDelete={showItemDelete}
+                                />
+                            ))
+                        ) : (
+                            <div className='tea-sidebar__empty'>{emptyMessage}</div>
+                        )}
+                    </div>
+
+                    {(footer || showHub) && (
+                        <div className='tea-sidebar__footer'>
+                            {showHub && <TeaHubLink href={hubHref || undefined} />}
+                            {footer}
+                        </div>
+                    )}
+                </aside>
+            )}
 
             {!expanded && (
                 <div
