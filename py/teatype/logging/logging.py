@@ -16,6 +16,7 @@ import logging
 import traceback as traceback_exc
 # import logging.handlers
 import os
+import re
 import sys
 from datetime import datetime
 from pprint import pformat
@@ -97,11 +98,21 @@ class _ColoredFormatter(logging.Formatter):
         logging.CRITICAL: '\033[95m', # Magenta
     }
     RESET_CODE = '\033[0m'
+    LEADING_STYLES = re.compile(r'(?:\x1b\[[0-9;]*m)*')
 
     def format(self, record):
         color = self.COLOR_CODES.get(record.levelno, self.RESET_CODE)
-        message = record.getMessage()
-        return f'{color}{message}{self.RESET_CODE}'
+        message = f'{color}{record.getMessage()}'
+        
+        if GLOBAL_LOGGING_CONFIG.INCLUDE_TIMECODE:
+            if GLOBAL_LOGGING_CONFIG.INCLUDE_DATE_IN_TIMECODE:
+                timecode = datetime.now().strftime('[%Y.%m.%d %H:%M:%S]')
+            else:
+                timecode = datetime.now().strftime('[%H:%M:%S]')
+            # Re-apply the message's leading styles after the gray timecode so its colors and formatting are preserved
+            styles = self.LEADING_STYLES.match(message).group(0)
+            message = f'{styles}{XTerm.GRAY}{timecode}{XTerm.RESET}{styles} {message[len(styles):]}'
+        return f'{message}{self.RESET_CODE}'
 
 def _format(message:any,
             include_symbol:bool=False,
@@ -169,13 +180,6 @@ def _format(message:any,
         elif symbol_position == 'end':
             formatted_message = f'{formatted_message} {symbol}'
     
-    if GLOBAL_LOGGING_CONFIG.INCLUDE_TIMECODE:
-        if GLOBAL_LOGGING_CONFIG.INCLUDE_DATE_IN_TIMECODE:
-            timecode = datetime.now().strftime('[%Y.%m.%d %H:%M:%S]')
-        else:
-            timecode = datetime.now().strftime('[%H:%M:%S]')
-        formatted_message = f'{XTerm.GRAY}{timecode}{XTerm.RESET} {formatted_message}'
-        
     return formatted_message
 
 def err(message:str,
