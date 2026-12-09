@@ -19,10 +19,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 // Sync
 import { findDirty, hashOf, syncCollection } from './engine';
 import type { iCollectionResult, tListing, tSeed, tSynced } from './engine';
-import type { tAnyCollection } from './types';
+import type { tAnyCollection, tServerRow } from './types';
 
 const FAST_PUSH_DELAY_MS = 800;
 const RETRY_INTERVAL_MS = 15_000;
+const CHECK_INTERVAL_MS = 10_000;
 
 type tSyncStatus = 'idle' | 'syncing' | 'offline';
 
@@ -45,6 +46,19 @@ interface iAutoOptions {
     maxPushDelay?: number;
     listing?: tListing;
     refreshOnVisible?: boolean;
+}
+
+/**
+ * Finds out whether the server was changed by another client since the last sync, by comparing the ids and revs of the
+ * rows (nothing else is asked of the server, so it is cheap). If so, a full sync runs and `outOfSync` is true meanwhile,
+ * so the app can keep the user from editing a state that is already outdated.
+ * - collections: the ones that are compared. Parents are enough when every change of a child also changes its parent
+ * - interval: how often the server is asked while the app is visible, besides coming back to the foreground
+ */
+interface iConsistencyOptions {
+    enabled: boolean;
+    collections: tAnyCollection[];
+    interval?: number;
 }
 
 interface iSyncMeta {
@@ -92,6 +106,7 @@ interface iUseSyncOptions<S> {
     /** Merges the result into the app state, must keep everything that was changed after read() */
     apply: (results: tResults, context: S) => void;
     auto?: iAutoOptions;
+    consistency?: iConsistencyOptions;
     onSync?: (report: iSyncReport, info: iSyncInfo) => void;
 }
 
@@ -305,9 +320,76 @@ const useSync = <S,>(options: iUseSyncOptions<S>) => {
 
     const save = useCallback(() => sync(true), [sync]);
 
-    return { dirty, meta, save, status, unsavedCount };
+    // Another client wrote to the server: the sync that fetches it runs while outOfSync is true
+    const [outOfSync, setOutOfSync] = useState(false);
+    const checking = useRef(false);
+    // What the server looked like when it last differed. The same state is not synced again and again, for the case
+    // that rows exist on the server which a sync cannot take over
+    const handledSignature = useRef<string | null>(null);
+
+    const check = useCallback(async () => {
+        const { options: current, meta: known, status: currentStatus } = latest.current;
+        const consistency = current.consistency;
+        if (!consistency?.enabled || running.current || checking.current || currentStatus === 'offline' || !isOnline()) {
+            return;
+        }
+        checking.current = true;
+        try {
+            const lists = await Promise.all(
+                consistency.collections.map((collection) => collection.api.fetchAll<tServerRow>({ fields: ['rev'] })),
+            );
+            // A sync that ran meanwhile has made the meta newer than what was listed
+            if (running.current || latest.current.meta !== known) {
+                return;
+            }
+            const signature: string[] = [];
+            const differs = consistency.collections.some((collection, index) => {
+                const revs = new Map(Object.values(known.synced[collection.name] ?? {}).map((entry) => [entry.id, entry.rev]));
+                const rows = lists[index].data;
+                signature.push(...rows.map((row) => `${collection.name}:${row.id}:${row.rev}`).sort());
+                return rows.length !== revs.size || rows.some((row) => revs.get(row.id) !== row.rev);
+            });
+            const joined = signature.join('|');
+            if (!differs || joined === handledSignature.current) {
+                return;
+            }
+            handledSignature.current = joined;
+            setOutOfSync(true);
+            try {
+                await sync(true);
+            } finally {
+                setOutOfSync(false);
+            }
+        } catch {
+            // The server cannot be reached, the retry of the offline status takes over
+        } finally {
+            checking.current = false;
+        }
+    }, [sync]);
+
+    const consistencyEnabled = !!options.consistency?.enabled;
+    const checkInterval = options.consistency?.interval ?? CHECK_INTERVAL_MS;
+    useEffect(() => {
+        if (!consistencyEnabled) {
+            setOutOfSync(false);
+            return;
+        }
+        const whenVisible = () => document.visibilityState === 'visible' && void check();
+        const timer = setInterval(whenVisible, checkInterval);
+        document.addEventListener('visibilitychange', whenVisible);
+        window.addEventListener('focus', whenVisible);
+        window.addEventListener('online', whenVisible);
+        return () => {
+            clearInterval(timer);
+            document.removeEventListener('visibilitychange', whenVisible);
+            window.removeEventListener('focus', whenVisible);
+            window.removeEventListener('online', whenVisible);
+        };
+    }, [consistencyEnabled, checkInterval, check]);
+
+    return { dirty, meta, outOfSync, save, status, unsavedCount };
 };
 
-export type { iAutoOptions, iSyncInfo, iSyncMeta, iSyncReport, iTracked, iUseSyncOptions, tSyncMode, tSyncStatus };
+export type { iAutoOptions, iConsistencyOptions, iSyncInfo, iSyncMeta, iSyncReport, iTracked, iUseSyncOptions, tSyncMode, tSyncStatus };
 
 export default useSync;
