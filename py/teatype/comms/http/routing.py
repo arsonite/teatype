@@ -30,11 +30,11 @@ if fastapi_support:
         Dynamically imports and registers middleware from all Python modules in the versioned `.middleware` directory.
         """
         if not fastapi_support:
-            err('FastAPI not installed, skipping middleware registration.')
+            raise RuntimeError('FastAPI not installed, skipping middleware registration.')
             return
         
         if version is None and not auto_routing:
-            err('auto_routing must be enabled to use versioning.')
+            raise RuntimeError('auto_routing must be enabled to use versioning.')
             return
         
         middleware_directory = base_path
@@ -64,7 +64,7 @@ if fastapi_support:
                 if isinstance(attr, type) and attr.__name__.endswith('Middleware') and attr.__name__ != 'BaseHTTPMiddleware':
                     # Add the middleware to the app (assuming it is compatible)
                     app.add_middleware(attr)
-                    print(f'Dynamically registered middleware: {attr_name} from {module_name}')
+                    log(f'Dynamically registered middleware: {attr_name} from {module_name}')
 
     def register_routes(
         app,
@@ -77,11 +77,11 @@ if fastapi_support:
         skip_inits:bool=True      # usually skip __init__.py
     ) -> None:
         if not fastapi_support:
-            err('FastAPI not installed, skipping router registration.')
+            raise RuntimeError('FastAPI not installed, skipping router registration.')
             return
 
         if version and not auto_routing:
-            err('auto_routing must be enabled to use versioning.')
+            raise RuntimeError('auto_routing must be enabled to use versioning.')
             return
 
         routes_dir = Path(base_path)
@@ -92,8 +92,7 @@ if fastapi_support:
 
         routes_dir = routes_dir.resolve()
         if not routes_dir.exists():
-            err(f'Routes dir not found: {routes_dir}')
-            return
+            raise RuntimeError(f'Routes dir not found: {routes_dir}')
 
         # Use a base module namespace derived from the absolute path
         base_mod = '.'.join(routes_dir.parts)
@@ -114,8 +113,7 @@ if fastapi_support:
 
             spec = iutil.spec_from_file_location(module_name, str(pyfile))
             if not spec or not spec.loader:
-                err(f'Failed to load spec for {pyfile}')
-                continue
+                raise RuntimeError(f'Failed to load spec for {pyfile}')
 
             module = iutil.module_from_spec(spec)
             spec.loader.exec_module(module)
@@ -138,4 +136,4 @@ if fastapi_support:
                 else:
                     app.include_router(router)
 
-                print(f'Dynamically registered routes from {module_name}')
+                log(f'Dynamically registered routes from {module_name}')
