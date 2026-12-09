@@ -24,6 +24,7 @@ from .kebabify import kebabify, unkebabify
 from .implemented_trap import implemented_trap
 from .pluralize import pluralize
 from .singleton import Singleton
+from .slugify import slugify
 from .staticproperty import staticproperty
 from .stopwatch import GLOBAL_STOPWATCH_CONFIG, stopwatch
 from .Timely import Timely

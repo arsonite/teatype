@@ -64,7 +64,7 @@ if fastapi_support:
                 if isinstance(attr, type) and attr.__name__.endswith('Middleware') and attr.__name__ != 'BaseHTTPMiddleware':
                     # Add the middleware to the app (assuming it is compatible)
                     app.add_middleware(attr)
-                    print(f'Dynamically registered middleware: {attr_name} from {module_name}')
+                    success(f'Dynamically registered middleware: {attr_name} from {module_name}')
 
     def register_routes(
         app,
@@ -138,4 +138,4 @@ if fastapi_support:
                 else:
                     app.include_router(router)
 
-                print(f'Dynamically registered routes from {module_name}')
+                success(f'Dynamically registered routes from {module_name}')

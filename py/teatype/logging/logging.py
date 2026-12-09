@@ -43,6 +43,8 @@ class GLOBAL_LOGGING_CONFIG:
         SURPRESS_CONSOLE (bool): Flag to determine whether to suppress console output.
     """
     BASE_LOG_DIR=os.path.join(os.path.expanduser("~"), "ApplicationLogs")
+    INCLUDE_DATE_IN_TIMECODE=False
+    INCLUDE_TIMECODE=True
     LOG_DIRECTORY=os.path.join(BASE_LOG_DIR, datetime.now().strftime("%Y-%m-%d"))
     LOG_NAME="global_custom_logger"
     LOG_FILE="application.log"
@@ -167,6 +169,13 @@ def _format(message:any,
         elif symbol_position == 'end':
             formatted_message = f'{formatted_message} {symbol}'
     
+    if GLOBAL_LOGGING_CONFIG.INCLUDE_TIMECODE:
+        if GLOBAL_LOGGING_CONFIG.INCLUDE_DATE_IN_TIMECODE:
+            timecode = datetime.now().strftime('[%Y.%m.%d %H:%M:%S]')
+        else:
+            timecode = datetime.now().strftime('[%H:%M:%S]')
+        formatted_message = f'{XTerm.GRAY}{timecode}{XTerm.RESET} {formatted_message}'
+        
     return formatted_message
 
 def err(message:str,
@@ -287,8 +296,7 @@ def hint(message:str,
 #       and the default value can be set to 0 for no padding
 #       Also, allow this: (0,) and (,0) to specify padding before and after, respectively
 # TODO: Allow args like in print and the rest as kwargs
-def log(message:any,
-        *,
+def log(*args:any,
         color:XTerm.Colors='default',
         pad_after:int=None,
         pad_before:int=None,
@@ -311,6 +319,11 @@ def log(message:any,
         prettify (bool, optional): If True, formats complex objects into a pretty-printed string. Defaults to False.
         verbose (bool, optional): If True, includes caller's filename and line number in the log message. Defaults to False.
     """
+    if len(args) == 1:
+        message = args[0]
+    else:
+        message = ' '.join(map(str, args))
+        
     # Format the message with optional padding and verbosity
     log_message = _format(message,
                           verbose=verbose,
