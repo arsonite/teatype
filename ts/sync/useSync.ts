@@ -136,8 +136,7 @@ const useSync = <S,>(options: iUseSyncOptions<S>) => {
     });
     const [status, setStatus] = useState<tSyncStatus>(() => (mode === 'auto' && !isOnline() ? 'offline' : 'idle'));
 
-    const latest = useRef({ options, meta, status });
-    latest.current = { options, meta, status };
+    const latest = useRef({ options, meta, status, unsaved: 0 });
     const running = useRef(false);
     const queued = useRef(false);
     // The changes the last failed attempt tried to send, they are not tried again until something changes
@@ -159,6 +158,7 @@ const useSync = <S,>(options: iUseSyncOptions<S>) => {
         [meta, ...tracked.map(({ items }) => items)],
     );
     const unsavedCount = Object.values(dirty).reduce((sum, entry) => sum + entry.dirty.size + entry.deleted.length, 0);
+    latest.current = { options, meta, status, unsaved: unsavedCount };
 
     const signature = useMemo(() => {
         const parts: string[] = [];
@@ -354,6 +354,11 @@ const useSync = <S,>(options: iUseSyncOptions<S>) => {
                 return;
             }
             handledSignature.current = joined;
+            // Changes made here are newer than the state they would be blocked for: they are saved first, nothing is blocked
+            if (latest.current.unsaved > 0) {
+                await sync(true);
+                return;
+            }
             setOutOfSync(true);
             try {
                 await sync(true);
