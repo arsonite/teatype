@@ -24,6 +24,7 @@ import type { tAnyCollection, tServerRow } from './types';
 const FAST_PUSH_DELAY_MS = 800;
 const RETRY_INTERVAL_MS = 15_000;
 const CHECK_INTERVAL_MS = 10_000;
+const STARTUP_BLOCK_MS = 4_000;
 
 type tSyncStatus = 'idle' | 'syncing' | 'offline';
 
@@ -324,8 +325,19 @@ const useSync = <S,>(options: iUseSyncOptions<S>) => {
     // On start and when the connection returns. Manual only pulls, nothing is sent without save()
     useEffect(() => {
         const full = () => void sync(mode === 'auto');
+        let release: ReturnType<typeof setTimeout> | undefined;
         if (mode === 'manual' || isOnline()) {
-            full();
+            // What was stored on the device may be old: it is not usable before the first sync, but a server that does not answer must not lock it
+            if (latest.current.options.consistency?.enabled && latest.current.unsaved === 0) {
+                setOutOfSync(true);
+                release = setTimeout(() => setOutOfSync(false), STARTUP_BLOCK_MS);
+                void sync(mode === 'auto').finally(() => {
+                    clearTimeout(release);
+                    setOutOfSync(false);
+                });
+            } else {
+                full();
+            }
         }
         const goOffline = () => mode === 'auto' && setStatus('offline');
         const onVisible = () => {
@@ -334,8 +346,13 @@ const useSync = <S,>(options: iUseSyncOptions<S>) => {
             }
             if (document.visibilityState === 'visible') {
                 if (refreshOnVisible) full();
-            } else if (waitingSince.current !== null && isOnline()) {
-                // Timers of a page in the background are paused or killed, send what is waiting before it goes
+            } else {
+                flush();
+            }
+        };
+        // Timers of a page in the background are paused or killed, send what is waiting before it goes
+        const flush = () => {
+            if (mode === 'auto' && latest.current.unsaved > 0 && isOnline()) {
                 waitingSince.current = null;
                 void sync(true, listing);
             }
@@ -343,10 +360,15 @@ const useSync = <S,>(options: iUseSyncOptions<S>) => {
         window.addEventListener('online', full);
         window.addEventListener('offline', goOffline);
         document.addEventListener('visibilitychange', onVisible);
+        window.addEventListener('pagehide', flush);
         return () => {
+            clearTimeout(release);
             window.removeEventListener('online', full);
             window.removeEventListener('offline', goOffline);
             document.removeEventListener('visibilitychange', onVisible);
+            window.removeEventListener('pagehide', flush);
+            // The app is taken down while changes are waiting
+            flush();
         };
     }, [mode, sync, listing, refreshOnVisible]);
 
@@ -394,9 +416,9 @@ const useSync = <S,>(options: iUseSyncOptions<S>) => {
     const handledSignature = useRef<string | null>(null);
 
     const check = useCallback(async () => {
-        const { options: current, meta: known, status: currentStatus } = latest.current;
+        const { options: current, meta: known } = latest.current;
         const consistency = current.consistency;
-        if (!consistency?.enabled || running.current || checking.current || currentStatus === 'offline' || !isOnline()) {
+        if (!consistency?.enabled || running.current || checking.current || !isOnline()) {
             return;
         }
         checking.current = true;
@@ -416,7 +438,11 @@ const useSync = <S,>(options: iUseSyncOptions<S>) => {
                 return rows.length !== revs.size || rows.some((row) => revs.get(row.id) !== row.rev);
             });
             const joined = signature.join('|');
-            if (!differs || joined === handledSignature.current) {
+            if (!differs) {
+                handledSignature.current = null;
+                return;
+            }
+            if (joined === handledSignature.current) {
                 return;
             }
             handledSignature.current = joined;
