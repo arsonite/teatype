@@ -18,7 +18,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 // Sync
 import { findDirty, hashOf, syncCollection } from './engine';
-import type { iCollectionResult, tListing, tSeed, tSynced } from './engine';
+import type { iCollectionResult, iSyncOptions, tListing, tSeed, tSynced } from './engine';
 import type { tAnyCollection, tServerRow } from './types';
 
 const FAST_PUSH_DELAY_MS = 800;
@@ -65,6 +65,8 @@ interface iSyncMeta {
     version: number;
     synced: Record<string, tSynced>;
     seed: Record<string, tSeed>;
+    // When the local change of a tracked entity was made (by its hash), so a sync can tell whether the server row is newer
+    changed?: Record<string, Record<string, { hash: string; at: number }>>;
 }
 
 interface iSyncReport {
@@ -75,6 +77,8 @@ interface iSyncReport {
     removed: number;
     overwritten: number;
     failed: number;
+    lost?: number; // Local changes that were dropped because the server row was newer (see onConflict)
+    guarded?: boolean; // Many entities were missing on one side, they were restored instead of deleted
     error?: string;
 }
 
@@ -105,6 +109,14 @@ interface iUseSyncOptions<S> {
     read: () => { items: Record<string, object[]>; context: S };
     /** Merges the result into the app state, must keep everything that was changed after read() */
     apply: (results: tResults, context: S) => void;
+    /** The change time of an entity of a collection that is not tracked, from the one of its parent (stampOf: collection, key) */
+    changedAtOf?: (collection: string, item: object, stampOf: (collection: string, key: string) => number) => number;
+    /** Deletions the user did on purpose: only these are sent when many entities are missing at once */
+    isIntentionalDelete?: (collection: string, key: string) => boolean;
+    /** Entities that may be gone on the server without it being suspicious, e.g. the ones in a trash */
+    isExpendable?: (collection: string, item: object) => boolean;
+    /** Local changes that lost against a newer server row: nothing is thrown away without a trace, keep them */
+    onConflict?: (collection: string, items: object[]) => void;
     auto?: iAutoOptions;
     consistency?: iConsistencyOptions;
     onSync?: (report: iSyncReport, info: iSyncInfo) => void;
@@ -160,6 +172,43 @@ const useSync = <S,>(options: iUseSyncOptions<S>) => {
     const unsavedCount = Object.values(dirty).reduce((sum, entry) => sum + entry.dirty.size + entry.deleted.length, 0);
     latest.current = { options, meta, status, unsaved: unsavedCount };
 
+    // Remembers when each unsaved entity was changed, it decides against newer server rows. The time stays with the meta
+    const seenHashes = useRef<Record<string, Map<string, string>> | null>(null);
+    useEffect(() => {
+        const now = Date.now();
+        const firstRun = seenHashes.current === null;
+        const seen = seenHashes.current ?? {};
+        const next: Record<string, Record<string, { hash: string; at: number }>> = {};
+        for (const { collection, items } of tracked) {
+            const before = meta.changed?.[collection.name] ?? {};
+            const hashes = new Map<string, string>();
+            const entries: Record<string, { hash: string; at: number }> = {};
+            for (const item of items) {
+                const key = collection.key(item);
+                const current = hashOf(collection, item);
+                hashes.set(key, current);
+                if (!dirty[collection.name].dirty.has(key)) {
+                    continue;
+                }
+                if (before[key]?.hash === current) {
+                    entries[key] = before[key];
+                } else if (firstRun) {
+                    // Changed before this session and no time was kept: unknown, so it never beats a server row
+                    entries[key] = { hash: current, at: before[key]?.at ?? 0 };
+                } else {
+                    entries[key] = { hash: current, at: seen[collection.name]?.get(key) === current ? before[key]?.at ?? 0 : now };
+                }
+            }
+            seen[collection.name] = hashes;
+            next[collection.name] = entries;
+        }
+        seenHashes.current = seen;
+        if (JSON.stringify(next) !== JSON.stringify(meta.changed ?? {})) {
+            setMeta((previous) => ({ ...previous, changed: next }));
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [dirty]);
+
     const signature = useMemo(() => {
         const parts: string[] = [];
         for (const { collection, items } of tracked) {
@@ -190,7 +239,15 @@ const useSync = <S,>(options: iUseSyncOptions<S>) => {
             // What the collections saved so far ended up as, later ones look up the server ids of their relations here
             const done: Record<string, tSynced> = {};
             const results: tResults = {};
+            const stampOf = (name: string, key: string) => snapshotMeta.changed?.[name]?.[key]?.at ?? 0;
+            let protect = false;
             for (const collection of current.collections) {
+                const syncOptions: iSyncOptions = {
+                    changedAt: (item) => current.changedAtOf?.(collection.name, item, stampOf) ?? stampOf(collection.name, collection.key(item)),
+                    isIntentionalDelete: (key) => current.isIntentionalDelete?.(collection.name, key) ?? false,
+                    isExpendable: (item) => current.isExpendable?.(collection.name, item) ?? false,
+                    protect,
+                };
                 const result = await syncCollection(
                     collection,
                     items[collection.name] ?? [],
@@ -199,15 +256,21 @@ const useSync = <S,>(options: iUseSyncOptions<S>) => {
                     push,
                     done,
                     listing,
+                    syncOptions,
                 );
+                protect ||= !!collection.guard && result.guarded;
                 done[collection.name] = result.synced;
                 finished[collection.name] = result;
                 results[collection.name] = result;
+                if (result.lost.length > 0) {
+                    current.onConflict?.(collection.name, result.lost);
+                }
             }
 
             current.apply(results, context);
 
             const nextMeta = emptyMeta(current.version, current.collections);
+            nextMeta.changed = latest.current.meta.changed;
             for (const { name } of current.collections) {
                 nextMeta.synced[name] = results[name].synced;
                 // A placeholder that is synced (or gone) is no placeholder anymore
@@ -219,6 +282,8 @@ const useSync = <S,>(options: iUseSyncOptions<S>) => {
                 report.removed += results[name].removed;
                 report.overwritten += results[name].overwritten;
                 report.failed += results[name].failed;
+                report.lost = (report.lost ?? 0) + results[name].lost.length;
+                report.guarded ||= results[name].guarded;
             }
             setMeta(nextMeta);
             // A sync that was queued starts before the next render, it must not begin with the meta this one began with
@@ -233,6 +298,7 @@ const useSync = <S,>(options: iUseSyncOptions<S>) => {
             // and rows deleted here would not be deleted there
             const partial = emptyMeta(current.version, current.collections);
             partial.seed = snapshotMeta.seed;
+            partial.changed = latest.current.meta.changed;
             for (const { name } of current.collections) {
                 const synced = { ...snapshotMeta.synced[name] };
                 const result = finished[name];
@@ -354,14 +420,15 @@ const useSync = <S,>(options: iUseSyncOptions<S>) => {
                 return;
             }
             handledSignature.current = joined;
-            // Changes made here are newer than the state they would be blocked for: they are saved first, nothing is blocked
+            // Only pulling: what another client changed is fetched, nothing of this device is sent or deleted from here. The
+            // changes made here are saved by the automatic saving, which does not overwrite newer rows either
             if (latest.current.unsaved > 0) {
-                await sync(true);
+                await sync(false);
                 return;
             }
             setOutOfSync(true);
             try {
-                await sync(true);
+                await sync(false);
             } finally {
                 setOutOfSync(false);
             }

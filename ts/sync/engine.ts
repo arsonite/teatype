@@ -36,6 +36,20 @@ interface iCollectionResult<L> {
     removed: number;
     overwritten: number;
     failed: number;
+    lost: L[]; // Local changes that were not sent because the server row is newer, the server version took their place
+    guarded: boolean; // The sync took many missing entities for a lost state: they were restored instead of deleted
+}
+
+// What the sync needs to know besides the data
+interface iSyncOptions {
+    // When the local change of an entity was made. A changed entity does not overwrite a server row that was written later
+    changedAt?: (item: object) => number;
+    // Deletions the user did on purpose: only those are sent when many entities are missing at once
+    isIntentionalDelete?: (key: string) => boolean;
+    // Entities that may be gone on the server without it being suspicious (e.g. the ones in a trash, they get deleted there)
+    isExpendable?: (item: object) => boolean;
+    // An earlier collection took its missing entities for a lost state, so the ones of the children are restored as well
+    protect?: boolean;
 }
 
 type tStep<L> = { key: string; item?: L; step: 'keep' | 'pull' | 'push' };
@@ -89,6 +103,10 @@ const isNotFound = (error: unknown): boolean => (error as { status?: number }).s
 
 const isMissingRoute = (error: unknown): boolean => [404, 405].includes((error as { status?: number }).status ?? 0);
 
+// How many entities that vanish or are deleted in one sync make the sync suspicious: at least 3 and a quarter of what is known
+const GUARD_MIN = 3;
+const GUARD_SHARE = 0.25;
+
 // Local-only view of what a save would send: changed or never synced entities, and keys deleted since the last sync
 const findDirty = <L extends object>(
     collection: iCollection<L>,
@@ -132,6 +150,7 @@ const syncCollection = async <L extends object>(
     push: boolean,
     parents: Record<string, tSynced>,
     listing: tListing = 'server',
+    options: iSyncOptions = {},
 ): Promise<iCollectionResult<L>> => {
     const keyOfId = new Map(Object.entries(synced).map(([key, known]) => [known.id, key]));
 
@@ -182,7 +201,33 @@ const syncCollection = async <L extends object>(
     const plan: tStep<L>[] = [];
     const toDelete: [string, tServerRow][] = [];
     const localKeys = new Set<string>();
+    const lost: L[] = [];
     let overwritten = 0;
+
+    // Many entities that are gone on one side at once are not what a user does, it is a state that is lost or outdated:
+    // - unchanged here, missing on the server: the server lost them, they are sent again instead of dropped here
+    // - on the server, missing here: this device is outdated, they are pulled instead of deleted there
+    // Deletions the user did on purpose (isIntentionalDelete) are always sent
+    const intentional = (key: string): boolean => options.isIntentionalDelete?.(key) ?? false;
+    const itemKeys = new Set(items.map((item) => collection.key(item)));
+    const vanished = listing === 'server'
+        ? items.filter((item) => {
+              const known = synced[collection.key(item)];
+              return (
+                  known &&
+                  known.hash === hashOf(collection, item) &&
+                  !remote.has(collection.key(item)) &&
+                  !options.isExpendable?.(item)
+              );
+          }).length
+        : 0;
+    const missingHere = push
+        ? [...remote.keys()].filter((key) => synced[key] && !itemKeys.has(key) && !intentional(key)).length
+        : 0;
+    const limit = Math.max(GUARD_MIN, Math.ceil(Object.keys(synced).length * GUARD_SHARE));
+    const guarded =
+        !!options.protect ||
+        (!!collection.guard && (vanished >= limit || missingHere >= limit));
 
     for (const item of items) {
         const key = collection.key(item);
@@ -193,7 +238,12 @@ const syncCollection = async <L extends object>(
 
         if (known && known.hash === current) {
             if (!row) {
-                delete nextSynced[key];
+                if (guarded && !options.isExpendable?.(item)) {
+                    delete nextSynced[key]; // Unknown to the server again: sent as new
+                    plan.push({ key, item, step: push ? 'push' : 'keep' });
+                } else {
+                    delete nextSynced[key];
+                }
             } else {
                 plan.push({ key, item, step: row.rev === known.rev ? 'keep' : 'pull' });
             }
@@ -202,6 +252,12 @@ const syncCollection = async <L extends object>(
             continue;
         } else if (push) {
             if (known && row && row.rev !== known.rev) {
+                // Written elsewhere since the last sync: only a change that was made after that overwrites it
+                if ((options.changedAt?.(item) ?? 0) <= row.rev) {
+                    lost.push(item);
+                    plan.push({ key, step: 'pull' });
+                    continue;
+                }
                 overwritten++;
             }
             plan.push({ key, item, step: 'push' });
@@ -217,7 +273,11 @@ const syncCollection = async <L extends object>(
         if (!synced[key]) {
             plan.push({ key, step: 'pull' });
         } else if (push) {
-            toDelete.push([key, row]);
+            if (guarded && !intentional(key)) {
+                plan.push({ key, step: 'pull' }); // This device does not know it anymore, the server still has it
+            } else {
+                toDelete.push([key, row]);
+            }
         }
     }
 
@@ -421,9 +481,11 @@ const syncCollection = async <L extends object>(
         removed,
         overwritten,
         failed,
+        lost,
+        guarded,
     };
 };
 
-export type { iCollectionResult, tListing, tSeed, tSynced };
+export type { iCollectionResult, iSyncOptions, tListing, tSeed, tSynced };
 
 export { findDirty, hashOf, syncCollection };

@@ -35,6 +35,9 @@ interface iCollection<L extends object> {
     name: string;
     relations?: Record<string, string>; // Relation field -> name of the collection it points to
     listFields?: string[];
+    // A top-level collection (folders, notes): if many of its entities vanish or are deleted in one sync, that is taken for a
+    // lost or outdated state, not for something the user did, see syncCollection()
+    guard?: boolean;
 
     fromRow: (row: tServerRow, key: string) => L;
     key: (item: L) => string;
