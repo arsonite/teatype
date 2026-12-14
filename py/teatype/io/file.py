@@ -548,7 +548,7 @@ def read(file:File|PosixPath|str,
                                             elif value == 'int':
                                                 result['value'] = int(result.get('value', 0))
                                         except ValueError as ve:
-                                            print(f"Conversion error for key '{key}': {ve}")
+                                            log(f"Conversion error for key '{key}': {ve}")
                                     attrs[key] = value
                                 result['attributes'] = attrs
                             children = builtins.list(element)

@@ -63,7 +63,7 @@ class BaseIsRunningCLI(BaseCLI):
                     # Skip processes that we can't access or have disappeared
                     continue
                 except:
-                    print(process.info['cmdline'])
+                    log(process.info['cmdline'])
                     err(f'An error occurred while checking if process "{process_name}" is running',
                         exit=True,
                         traceback=True)

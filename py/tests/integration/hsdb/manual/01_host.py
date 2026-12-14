@@ -12,6 +12,7 @@
 
 # Third-party imports
 from teatype.db.hsdb.core import HSDBAttribute, HSDBModel, HSDBRelation
+from teatype.logging import *
 from teatype.modulo.hsdb import hsdb
 
 # Local imports
@@ -39,7 +40,7 @@ schools = [db.create(School, {'name': name, 'city': city})
 for i in range(50):
     db.create(Student, {'age': 15 + i % 10, 'name': f'Student {i}', 'school': schools[i % 2]['id']})
 
-print(f'Hosting "{DB_NAME}" on {db.base_url}')
-print(f'Files: {DIST / "hsdb" / DB_NAME}')
-print(f'Counts: { {name: db.count(name) for name in db.models} }')
+log(f'Hosting "{DB_NAME}" on {db.base_url}')
+log(f'Files: {DIST / "hsdb" / DB_NAME}')
+log(f'Counts: { {name: db.count(name) for name in db.models} }')
 input('Run scripts 02 and 03 in other terminals, then press Enter to stop ...')

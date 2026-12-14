@@ -23,7 +23,7 @@ def parse_fixtures(fixtures_path:str) -> List[dict]:
         return
     
     println()
-    print('Found fixtures')
+    log('Found fixtures')
     fixtures = []
     for fixture_file in fixture_files:
         if not fixture_file.name.endswith('.json'):
@@ -44,6 +44,6 @@ def parse_fixtures(fixtures_path:str) -> List[dict]:
         fixture['app'] = app_name
         fixture['model'] = model_name
         
-        print(f'    Installed {app_name}.{model_name} fixtures: {amount_of_fixture_entries}')
+        log(f'    Installed {app_name}.{model_name} fixtures: {amount_of_fixture_entries}')
     println()
     return fixtures

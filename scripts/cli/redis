@@ -164,7 +164,7 @@ class Redis(BaseCLI):
                         println()
                         
                         for line in log_buffer:
-                            print(line)
+                            log(line)
                             
                         println()
                         if len(client_buffer) == 0:
@@ -173,11 +173,11 @@ class Redis(BaseCLI):
                             success(f'Connected clients ({len(client_buffer)}):')
                             for index, client in enumerate(client_buffer):
                                 println()
-                                print(f'    Client {index + 1}:')
-                                print(f'        ID: {client.get("id")}')
-                                print(f'        Name: {client.get("name")}')
-                                print(f'        Address: {client.get("addr")}')
-                                print(f'        Local Address: {client.get("laddr")}')
+                                log(f'    Client {index + 1}:')
+                                log(f'        ID: {client.get("id")}')
+                                log(f'        Name: {client.get("name")}')
+                                log(f'        Address: {client.get("addr")}')
+                                log(f'        Local Address: {client.get("laddr")}')
                             
                         println()
                     

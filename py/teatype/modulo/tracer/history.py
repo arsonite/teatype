@@ -17,6 +17,7 @@ from datetime import datetime
 
 # Third-party imports
 from teatype.enum import XTerm
+from teatype.logging import *
 
 MAX_HISTORY_SIZE = 10000
 
@@ -51,7 +52,7 @@ class History:
         
         with self._lock:
             self._log.append(entry)
-        print(entry)
+        log(entry)
     
     def size(self) -> int:
         with self._lock:

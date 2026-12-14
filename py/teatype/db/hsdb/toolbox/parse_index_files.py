@@ -45,7 +45,7 @@ def parse_index_files(hybrid_storage_instance:object=None, migrator:object=None)
         models = migrator.models
         index_path = migrator._index_path
     
-    print('Parsing index files from disk')
+    log('Parsing index files from disk')
     parsed_index_data = {}
     parsing_errors_found = False
     for model in models:
@@ -88,7 +88,7 @@ def parse_index_files(hybrid_storage_instance:object=None, migrator:object=None)
                 if not parsing_errors_found:
                     parsing_errors_found = True
                     
-        print(f'    Found "{model_plural_name}" index files: {len(index_files)}')
+        log(f'    Found "{model_plural_name}" index files: {len(index_files)}')
         amount_of_parsing_errors = len(parsing_errors)
         if amount_of_parsing_errors > 0:
             warn(f'    Found {amount_of_parsing_errors} parsing error{"s" if amount_of_parsing_errors > 1 else ""}:', use_prefix=False)

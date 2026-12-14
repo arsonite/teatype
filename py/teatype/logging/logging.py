@@ -431,7 +431,7 @@ def treeprint(object:dict, limit:int=10) -> None:
             is_last_entry = idx == len(entries_list) - 1
             prefix = '    '
             connector = '└── ' if is_last_entry else '├──limit '
-            print(f"{prefix}{connector}{name}: {human_readable(info['size'])}")
+            log(f"{prefix}{connector}{name}: {human_readable(info['size'])}")
 
             # for children, extend prefix: no vertical bar if parent is last
             sub_prefix = prefix + ('    ' if is_last_entry else '│   ')
@@ -439,7 +439,7 @@ def treeprint(object:dict, limit:int=10) -> None:
             for cidx, (child, csize) in enumerate(children):
                 is_last_child = cidx == len(children) - 1
                 child_connector = '└── ' if is_last_child else '├── '
-                print(f"{sub_prefix}{child_connector}{child}: {human_readable(csize)}")
+                log(f"{sub_prefix}{child_connector}{child}: {human_readable(csize)}")
 
 def warn(message:str='',
          include_symbol:bool=False,

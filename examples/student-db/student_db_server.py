@@ -193,40 +193,40 @@ if __name__ == '__main__':
     
     student = Student.query.where('age').equals(18).first()
     if student:
-        print(student)
-        print(student.university)
+        log(student)
+        log(student.university)
     else:
-        print('No student with age 18 found')
+        log('No student with age 18 found')
     
     # Demonstrate new features
-    print('\n--- New Features Demo ---')
+    log('\n--- New Features Demo ---')
     
     # Model.count() - O(1) using model index
-    print(f'Total students: {Student.count()}')
-    print(f'Total universities: {University.count()}')
-    print(f'Total professors: {Professor.count()}')
-    print(f'Total classes: {Class.count()}')
+    log(f'Total students: {Student.count()}')
+    log(f'Total universities: {University.count()}')
+    log(f'Total professors: {Professor.count()}')
+    log(f'Total classes: {Class.count()}')
     
     # Model.all() with relation serialization
-    print('\n--- Student with expanded university ---')
+    log('\n--- Student with expanded university ---')
     students_sample = Student.query.where('age').equals(20).first()
     if students_sample:
         serialized = Student.serialize(students_sample, include_relations=True)
-        print(f'With relation ID: {serialized}')
+        log(f'With relation ID: {serialized}')
         serialized_expanded = Student.serialize(students_sample, expand_relations=True)
-        print(f'With expanded relation: {serialized_expanded}')
+        log(f'With expanded relation: {serialized_expanded}')
     else:
-        print('No student with age 20 found for relation demo')
+        log('No student with age 20 found for relation demo')
     
     # Model.find_by() - O(1) using field index
-    print('\n--- Fast indexed lookup ---')
+    log('\n--- Fast indexed lookup ---')
     male_students = Student.find_by('gender', 'male')
-    print(f'Found {len(male_students)} male students using indexed lookup')
+    log(f'Found {len(male_students)} male students using indexed lookup')
     
     # Model.schema() - get model structure
-    print('\n--- Model Schema ---')
+    log('\n--- Model Schema ---')
     import json
-    print(json.dumps(Student.schema(), indent=2, default=str))
+    log(json.dumps(Student.schema(), indent=2, default=str))
     
     # Create a temporary module for URL configuration
     import types

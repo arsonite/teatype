@@ -203,7 +203,7 @@ if __name__ == '__main__':
         try:
             while True:
                 data = await websocket.receive_text()
-                print(f'[comms.ws.SocketServer] Received: {data}')
+                log(f'[comms.ws.SocketServer] Received: {data}')
                 await websocket.send_text(data)
         except WebSocketDisconnect:
             pass

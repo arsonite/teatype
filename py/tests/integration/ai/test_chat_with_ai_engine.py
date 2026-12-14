@@ -52,6 +52,6 @@ def test_chat_with_ai_engine():
             log(colorwrap('[LLM]:', 'cyan'))
             response = llm.chat(user_input, stream_response=stream)
             if not stream:
-                print(response)
+                log(response)
     except KeyboardInterrupt:
         println()

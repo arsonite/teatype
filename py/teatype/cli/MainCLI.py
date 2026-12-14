@@ -123,7 +123,7 @@ class MainCLI(BaseCLI):
                                     script_instance.actions.append(Action(name='exit', help=f'{XTerm.GRAY}(or CRTL+C){XTerm.RESET} Leave the TUI.'))
                                 module_registry[script_instance.name] = script_instance
                         except Exception as exc:
-                            # print(script_class.AVAILABLE)
+                            # log(script_class.AVAILABLE)
                             err(f'Failed to load script "{file}": {exc}',
                                 traceback=True)
             finally:

@@ -327,12 +327,12 @@ class SyncForks(BaseCLI):
         self.path_b = path_b if show_hint else cfg_b
         
         if show_hint and not (cfg_a and cfg_b):
-            print()
+            log()
             # Only show this until both A and B are filled in
-            print(f'{XTerm.LIGHT_CYAN}HINT - {XTerm.RESET}config file at "{self.commandsconfig_path}"')
-            print('You can store your repo paths there so you don\'t need arguments:')
-            print('  A=/absolute/path/to/repo1')
-            print('  B=/absolute/path/to/repo2')
+            log(f'{XTerm.LIGHT_CYAN}HINT - {XTerm.RESET}config file at "{self.commandsconfig_path}"')
+            log('You can store your repo paths there so you don\'t need arguments:')
+            log('  A=/absolute/path/to/repo1')
+            log('  B=/absolute/path/to/repo2')
         
         if 'Missing required flag: -a, --a-repo.' in self._parsing_errors or \
            'Missing required flag: -b, --b-repo.' in self._parsing_errors:
@@ -351,7 +351,7 @@ class SyncForks(BaseCLI):
         excludes = self.DEFAULT_EXCLUDES + exclude
 
         if not self.path_a or not self.path_b:
-            print(
+            log(
                 f'{XTerm.RED}ERROR:{XTerm.RESET} Provide both repo paths as arguments '
                 f'or set A= and B= in {self.config_path}',
                 file=sys.stderr,
@@ -359,11 +359,11 @@ class SyncForks(BaseCLI):
             raise SystemExit(1)
 
         if not os.path.isdir(self.path_a):
-            print(f'{XTerm.RED}ERROR:{XTerm.RESET} {self.path_a!r} is not a directory', file=sys.stderr)
+            log(f'{XTerm.RED}ERROR:{XTerm.RESET} {self.path_a!r} is not a directory', file=sys.stderr)
             raise SystemExit(1)
 
         if not os.path.isdir(self.path_b):
-            print(f'{XTerm.RED}ERROR:{XTerm.RESET} {self.path_b!r} is not a directory', file=sys.stderr)
+            log(f'{XTerm.RED}ERROR:{XTerm.RESET} {self.path_b!r} is not a directory', file=sys.stderr)
             raise SystemExit(1)
 
         result = self.compare_repos(self.path_a, self.path_b, excludes)
@@ -378,22 +378,22 @@ class SyncForks(BaseCLI):
         diff = result['diff']
         sync_actions = result['sync_actions']
 
-        print()
-        print(f'Repo A: {abs_a}')
-        print(f'Repo B: {abs_b}\n')
+        log()
+        log(f'Repo A: {abs_a}')
+        log(f'Repo B: {abs_b}\n')
 
-        print('Summary:')
-        print(f'  Only in A: {XTerm.CYAN}{len(only_in_a)}{XTerm.RESET}')
-        print(f'  Only in B: {XTerm.CYAN}{len(only_in_b)}{XTerm.RESET}')
-        print(f'  Different in both: {XTerm.CYAN}{len(diff)}\n{XTerm.RESET}')
+        log('Summary:')
+        log(f'  Only in A: {XTerm.CYAN}{len(only_in_a)}{XTerm.RESET}')
+        log(f'  Only in B: {XTerm.CYAN}{len(only_in_b)}{XTerm.RESET}')
+        log(f'  Different in both: {XTerm.CYAN}{len(diff)}\n{XTerm.RESET}')
 
-        print('Legend:')
-        print(f'  {XTerm.GREEN}+{XTerm.RESET} copy (file missing on target)')
-        print(f'  {XTerm.YELLOW}~{XTerm.RESET} overwrite (newer wins)\n')
+        log('Legend:')
+        log(f'  {XTerm.GREEN}+{XTerm.RESET} copy (file missing on target)')
+        log(f'  {XTerm.YELLOW}~{XTerm.RESET} overwrite (newer wins)\n')
 
-        print(f'Sync plan {XTerm.GRAY}(newer always wins){XTerm.RESET}:')
+        log(f'Sync plan {XTerm.GRAY}(newer always wins){XTerm.RESET}:')
         if not sync_actions:
-            print('  (nothing to do)')
+            log('  (nothing to do)')
         else:
             for action in sync_actions:
                 path = action['path']
@@ -406,7 +406,7 @@ class SyncForks(BaseCLI):
 
                 if reason in ('only_in_a', 'only_in_b'):
                     # file only exists on one side -> copy to other
-                    print(f'  {XTerm.GREEN}+ {path}{XTerm.RESET} (copy {SRC} -> {DST})')
+                    log(f'  {XTerm.GREEN}+ {path}{XTerm.RESET} (copy {SRC} -> {DST})')
                 else:
                     if newer == 'a':
                         newer_str = f'{label_a} newer'
@@ -414,12 +414,12 @@ class SyncForks(BaseCLI):
                         newer_str = f'{label_b} newer'
                     else:
                         newer_str = 'same mtime (tie -> A wins)'
-                    print(f'  {XTerm.YELLOW}~ {path}{XTerm.RESET} (copy {SRC} -> {DST}, {newer_str})')
-        print()
+                    log(f'  {XTerm.YELLOW}~ {path}{XTerm.RESET} (copy {SRC} -> {DST}, {newer_str})')
+        log()
 
         if not (only_in_a or only_in_b or diff):
-            print('No differences found.')
-            print()
+            log('No differences found.')
+            log()
 
 if __name__ == '__main__':
     SyncForks()

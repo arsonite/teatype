@@ -13,4 +13,4 @@ test_dict = {
 
 def test_render_tree():
     for line in render_tree(test_dict, indent_size=4):
-        print(line)
+        log(line)
