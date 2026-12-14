@@ -352,7 +352,7 @@ class HSDBQuery:
                 stopwatch('Query runtime')
             
             if id:
-                print('fetch')
+                log('fetch')
                 queryset = [self._hsdb_reference.index_db._db.fetch(id)]
             else:
                 def __get_nested_value(entry, attribute_path:str) -> any:
@@ -484,7 +484,7 @@ class HSDBQuery:
                 log(found_message)
                 
                 if self._print:
-                    print('Queryset:')
+                    log('Queryset:')
                     for entry in queryset:
                         pprint(entry.model.serialize(entry))
                 println()

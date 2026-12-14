@@ -62,9 +62,9 @@ def test_empirical_decode_and_read_speed():
     mean_times = { name: statistics.mean(lst) for name, lst in times.items() }
     ranked = sorted(mean_times.items(), key=lambda x: x[1])
 
-    print(f'\nJSON parsing performance over {n_runs} runs (mean seconds):')
+    log(f'\nJSON parsing performance over {n_runs} runs (mean seconds):')
     for i, (name, m) in enumerate(ranked, 1):
-        print(f'{i}. {name:<10} {m:.6f}s')
+        log(f'{i}. {name:<10} {m:.6f}s')
 
     # Dummy assertion so pytest sees a passing test
     assert ranked
@@ -102,9 +102,9 @@ def test_empirical_encode_and_write_speed():
     mean_times = { name: statistics.mean(lst) for name, lst in times.items() }
     ranked = sorted(mean_times.items(), key=lambda x: x[1])
 
-    print(f'\nJSON encode+write performance over {n_runs} runs (mean seconds):')
+    log(f'\nJSON encode+write performance over {n_runs} runs (mean seconds):')
     for i, (name, m) in enumerate(ranked, 1):
-        print(f'{i}. {name:<10} {m:.6f}s')
+        log(f'{i}. {name:<10} {m:.6f}s')
         
     tmp_out = path.join(dist_directory, 'temp_out.json')
     

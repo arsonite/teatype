@@ -39,7 +39,7 @@ def _ensure_aria2():
             err(f'Automatic installation for {system} not implemented.')
             return False
     except subprocess.CalledProcessError as e:
-        print(f'[ERROR] Installation failed: {e}')
+        log(f'[ERROR] Installation failed: {e}')
         return False
 
     return shutil.which('aria2c') is not None

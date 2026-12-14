@@ -188,7 +188,7 @@ class BaseTUI(BaseCLI):
         output = self.on_prompt(user_input, option)
         if output:
             println()
-            print(output)
+            log(output)
         
     def run(self):
         clear_shell()

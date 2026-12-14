@@ -308,7 +308,7 @@ class Note(HSDBModel):
     pinned = HSDBAttribute(bool, required=True)
 
 db = hsdb.init('app', models=[Note])
-print('RESULT ' + json.dumps(sorted(db.all('Note'), key=lambda row: row['id'])))
+log('RESULT ' + json.dumps(sorted(db.all('Note'), key=lambda row: row['id'])))
 """
 
 _MIGRATION = """

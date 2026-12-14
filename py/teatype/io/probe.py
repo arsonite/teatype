@@ -48,10 +48,10 @@ def memory(obj:object, print_results:bool=False) -> int:
     if print_results:
         memory_kb = memory_bytes / 1024
         memory_mb = memory_kb / 1024
-        print(f'\nMemory footprint of {obj.__class__.__name__}:')
-        print(f'  {memory_bytes:,} bytes')
-        print(f'  {memory_kb:.2f} KB')
-        print(f'  {memory_mb:.4f} MB')
+        log(f'\nMemory footprint of {obj.__class__.__name__}:')
+        log(f'  {memory_bytes:,} bytes')
+        log(f'  {memory_kb:.2f} KB')
+        log(f'  {memory_mb:.4f} MB')
     return memory_bytes
 
 # def port(port: int) -> bool:

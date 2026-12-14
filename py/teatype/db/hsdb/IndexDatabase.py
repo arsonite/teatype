@@ -326,28 +326,28 @@ class IndexDatabase:
                                          expand_relations=expand_relations)
         return entry
         
-    def print(self, limit:int=0) -> None:
+    def log(self, limit:int=0) -> None:
         """
         Print the database.
         """
         counter = 0
         println()
-        print('########################')
-        print('Index database raw data:')
-        print('------------------------')
+        log('########################')
+        log('Index database raw data:')
+        log('------------------------')
         for entry in self._db:
             println()
             json_entry = json.dumps(entry.model.serialize(entry), indent=4)
-            print(f'{XTerm.GREEN}{entry.id} {XTerm.GRAY}[{entry.id.key}]{XTerm.RESET}:')
+            log(f'{XTerm.GREEN}{entry.id} {XTerm.GRAY}[{entry.id.key}]{XTerm.RESET}:')
             string_entry = str(json_entry).replace('{', '').replace('}', '').replace('"', '').replace(',', '').strip()
             string_entries = string_entry.split('\n')
             
-            print(f'    {XTerm.RED}model: {XTerm.LIGHT_RED}{entry.model_name}{XTerm.RESET}')
+            log(f'    {XTerm.RED}model: {XTerm.LIGHT_RED}{entry.model_name}{XTerm.RESET}')
             for sub_string_entry in string_entries:
                 sub_string_entries = sub_string_entry.strip().split(':')
                 if sub_string_entries[0] == 'id':
                     continue
-                print(f'    {XTerm.BLUE}{sub_string_entries[0]}: {XTerm.LIGHT_CYAN}{sub_string_entries[1]}{XTerm.RESET}')
+                log(f'    {XTerm.BLUE}{sub_string_entries[0]}: {XTerm.LIGHT_CYAN}{sub_string_entries[1]}{XTerm.RESET}')
             
             if limit > 0:
                 counter += 1
@@ -356,9 +356,9 @@ class IndexDatabase:
         
         if limit > 0 and self.size > limit:
             println()
-            print(f'... {self.size - limit} more entries')
+            log(f'... {self.size - limit} more entries')
         println()
-        print('########################')
+        log('########################')
         println()
     
     def update_directly(self, id_data_pair:dict) -> object|None:

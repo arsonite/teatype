@@ -15,6 +15,9 @@ import os
 import sys
 import time
 
+# Third-party imports
+from teatype.logging import *
+
 class Timely:
     def __init__(self,
                  duration:float,
@@ -174,16 +177,16 @@ class Timely:
 # Example usage:
 if __name__ == "__main__":
     t = Timely(2.0)
-    print('Waiting 2 seconds ...')
+    log('Waiting 2 seconds ...')
     t.wait()
-    print('Done.')
+    log('Done.')
 
     # Or as countdown in a loop
     t = Timely(1.0, yield_duration=0.1)
     while not t.expired:
-        print(f'Elapsed: {t.format(t.elapsed)}, Remaining: {t.format(t.remaining)}')
+        log(f'Elapsed: {t.format(t.elapsed)}, Remaining: {t.format(t.remaining)}')
         
-    print('Countdown finished.')
+    log('Countdown finished.')
     
     def _hook():
         pass
@@ -191,4 +194,4 @@ if __name__ == "__main__":
     # Or with a hook: auto progress bar + hook output each cycle
     Timely(5.0, hook=_hook).wait()
 
-    print('Hook timer finished.')
+    log('Hook timer finished.')

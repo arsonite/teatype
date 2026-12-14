@@ -408,7 +408,7 @@ class BusyBee(BaseCLI):
         try:
             curses.wrapper(self.hackerman)
         except KeyboardInterrupt:
-            print("Exiting...")
+            log("Exiting...")
         
 if __name__ == '__main__':
     BusyBee()

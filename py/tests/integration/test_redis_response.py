@@ -321,28 +321,28 @@ def run_standalone_tests():
     Run tests standalone (without pytest) for quick manual testing.
     Requires Redis server to be running.
     """
-    print("=" * 60)
-    print("Redis Request-Response Test Suite")
-    print("=" * 60)
-    print()
+    log("=" * 60)
+    log("Redis Request-Response Test Suite")
+    log("=" * 60)
+    log()
     
     receiver = None
     sender = None
     
     try:
         # Initialize services
-        print("[Setup] Creating receiver service...")
+        log("[Setup] Creating receiver service...")
         receiver = TestReceiverService()
         time.sleep(0.5)
         
-        print("[Setup] Creating sender service...")
+        log("[Setup] Creating sender service...")
         sender = TestSenderService()
         time.sleep(0.5)
         
-        print()
-        print("-" * 40)
-        print("Test 1: Dispatch with await_response")
-        print("-" * 40)
+        log()
+        log("-" * 40)
+        log("Test 1: Dispatch with await_response")
+        log("-" * 40)
         
         dispatch = RedisDispatch(
             channel=RedisChannel.COMMANDS.value,
@@ -352,7 +352,7 @@ def run_standalone_tests():
             payload={'data': 'hello_world', 'count': 42}
         )
         
-        print(f"[Sender] Sending dispatch (ID: {dispatch.id})...")
+        log(f"[Sender] Sending dispatch (ID: {dispatch.id})...")
         response = sender.service.send_message(
             dispatch,
             await_response=True,
@@ -360,18 +360,18 @@ def run_standalone_tests():
         )
         
         if response:
-            print(f"[Sender] ✓ Response received!")
-            print(f"         - Response ID: {response.id}")
-            print(f"         - Response to: {response.response_to}")
-            print(f"         - Message: {response.response_message}")
-            print(f"         - Payload: {response.payload}")
+            log(f"[Sender] ✓ Response received!")
+            log(f"         - Response ID: {response.id}")
+            log(f"         - Response to: {response.response_to}")
+            log(f"         - Message: {response.response_message}")
+            log(f"         - Payload: {response.payload}")
         else:
-            print("[Sender] ✗ No response received (timeout)")
+            log("[Sender] ✗ No response received (timeout)")
         
-        print()
-        print("-" * 40)
-        print("Test 2: Dispatch with payload response")
-        print("-" * 40)
+        log()
+        log("-" * 40)
+        log("Test 2: Dispatch with payload response")
+        log("-" * 40)
         
         dispatch2 = RedisDispatch(
             channel=RedisChannel.COMMANDS.value,
@@ -381,7 +381,7 @@ def run_standalone_tests():
             payload={'numbers': [10, 20, 30, 40]}
         )
         
-        print(f"[Sender] Sending compute_sum dispatch...")
+        log(f"[Sender] Sending compute_sum dispatch...")
         response2 = sender.service.send_message(
             dispatch2,
             await_response=True,
@@ -389,15 +389,15 @@ def run_standalone_tests():
         )
         
         if response2:
-            print(f"[Sender] ✓ Response received!")
-            print(f"         - Payload: {response2.payload}")
+            log(f"[Sender] ✓ Response received!")
+            log(f"         - Payload: {response2.payload}")
         else:
-            print("[Sender] ✗ No response received (timeout)")
+            log("[Sender] ✗ No response received (timeout)")
         
-        print()
-        print("-" * 40)
-        print("Test 3: Broadcast with await_response")
-        print("-" * 40)
+        log()
+        log("-" * 40)
+        log("Test 3: Broadcast with await_response")
+        log("-" * 40)
         
         broadcast = RedisBroadcast(
             channel=RedisChannel.NOTIFICATIONS.value,
@@ -406,7 +406,7 @@ def run_standalone_tests():
             value={'priority': 'high'}
         )
         
-        print(f"[Sender] Sending broadcast (ID: {broadcast.id})...")
+        log(f"[Sender] Sending broadcast (ID: {broadcast.id})...")
         response3 = sender.service.send_message(
             broadcast,
             await_response=True,
@@ -414,15 +414,15 @@ def run_standalone_tests():
         )
         
         if response3:
-            print(f"[Sender] ✓ Response received!")
-            print(f"         - Message: {response3.response_message}")
+            log(f"[Sender] ✓ Response received!")
+            log(f"         - Message: {response3.response_message}")
         else:
-            print("[Sender] ✗ No response received (timeout)")
+            log("[Sender] ✗ No response received (timeout)")
         
-        print()
-        print("-" * 40)
-        print("Test 4: Fire-and-forget (no await)")
-        print("-" * 40)
+        log()
+        log("-" * 40)
+        log("Test 4: Fire-and-forget (no await)")
+        log("-" * 40)
         
         dispatch3 = RedisDispatch(
             channel=RedisChannel.COMMANDS.value,
@@ -432,19 +432,19 @@ def run_standalone_tests():
             payload={'async': True}
         )
         
-        print(f"[Sender] Sending fire-and-forget dispatch...")
+        log(f"[Sender] Sending fire-and-forget dispatch...")
         start = time.time()
         result = sender.service.send_message(dispatch3, await_response=False)
         elapsed = time.time() - start
         
-        print(f"[Sender] ✓ Returned in {elapsed*1000:.1f}ms (result: {result})")
+        log(f"[Sender] ✓ Returned in {elapsed*1000:.1f}ms (result: {result})")
         time.sleep(0.3)
-        print(f"[Receiver] Dispatches received: {len(receiver.received_dispatches)}")
+        log(f"[Receiver] Dispatches received: {len(receiver.received_dispatches)}")
         
-        print()
-        print("-" * 40)
-        print("Test 5: Timeout test (no handler)")
-        print("-" * 40)
+        log()
+        log("-" * 40)
+        log("Test 5: Timeout test (no handler)")
+        log("-" * 40)
         
         dispatch4 = RedisDispatch(
             channel=RedisChannel.COMMANDS.value,
@@ -454,7 +454,7 @@ def run_standalone_tests():
             payload={}
         )
         
-        print(f"[Sender] Sending to nonexistent handler (1s timeout)...")
+        log(f"[Sender] Sending to nonexistent handler (1s timeout)...")
         start = time.time()
         response4 = sender.service.send_message(
             dispatch4,
@@ -464,19 +464,19 @@ def run_standalone_tests():
         elapsed = time.time() - start
         
         if response4 is None:
-            print(f"[Sender] ✓ Correctly timed out after {elapsed:.2f}s")
+            log(f"[Sender] ✓ Correctly timed out after {elapsed:.2f}s")
         else:
-            print(f"[Sender] ✗ Unexpectedly received response")
+            log(f"[Sender] ✗ Unexpectedly received response")
         
-        print()
-        print("-" * 40)
-        print("Test 6: Manual response")
-        print("-" * 40)
+        log()
+        log("-" * 40)
+        log("Test 6: Manual response")
+        log("-" * 40)
         
         # We'll use the already-received dispatch for manual response demo
         if len(receiver.received_dispatches) > 0:
             original = receiver.received_dispatches[0]
-            print(f"[Receiver] Sending manual response to message {original.id}...")
+            log(f"[Receiver] Sending manual response to message {original.id}...")
             
             success = receiver.service.send_response(
                 original_message=original,
@@ -485,29 +485,29 @@ def run_standalone_tests():
             )
             
             if success:
-                print("[Receiver] ✓ Manual response sent successfully")
+                log("[Receiver] ✓ Manual response sent successfully")
             else:
-                print("[Receiver] ✗ Failed to send manual response")
+                log("[Receiver] ✗ Failed to send manual response")
         
-        print()
-        print("=" * 60)
-        print("All tests completed!")
-        print("=" * 60)
+        log()
+        log("=" * 60)
+        log("All tests completed!")
+        log("=" * 60)
         
     except ConnectionError as e:
-        print(f"\n[Error] Could not connect to Redis: {e}")
-        print("Make sure Redis server is running on localhost:6379")
+        log(f"\n[Error] Could not connect to Redis: {e}")
+        log("Make sure Redis server is running on localhost:6379")
     except Exception as e:
-        print(f"\n[Error] Test failed: {e}")
+        log(f"\n[Error] Test failed: {e}")
         import traceback
         traceback.print_exc()
     finally:
-        print("\n[Cleanup] Terminating services...")
+        log("\n[Cleanup] Terminating services...")
         if sender:
             sender.terminate()
         if receiver:
             receiver.terminate()
-        print("[Cleanup] Done")
+        log("[Cleanup] Done")
 
 
 if __name__ == '__main__':

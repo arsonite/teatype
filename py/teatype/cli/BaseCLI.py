@@ -455,14 +455,14 @@ class BaseCLI(ABC):
                 if not silent_fail:
                     amount_of__parsing_errors = len(self._parsing_errors) # Total number of errors found
                     if amount_of__parsing_errors > 0:
-                        print() # Print a newline for better readability
+                        log() # log a newline for better readability
                         err(f'({amount_of__parsing_errors}) Parsing errors occured:', use_prefix=False, verbose=False)
                         for parsing_error in self._parsing_errors:
-                            print('  * ' + parsing_error) # List each parsing error
+                            log('  * ' + parsing_error) # List each parsing error
                         if GLOBAL_CLI_CONFIG.USE_HELP_MESSAGE_ON_FAIL:
                             self.print_usage() # Optionally display usage information on failure
                         else:
-                            print()
+                            log()
                         sys.exit(1) # Exit the program due to parsing errors
                 
         if GLOBAL_CLI_CONFIG.DEBUG_MODE:
@@ -721,7 +721,7 @@ class BaseCLI(ABC):
                                                     print_padding)
         
         # Print the final formatted string to the console
-        print(indented_formatted_string)
+        log(indented_formatted_string)
         sys.exit(1)
         
     def return_flags(self):

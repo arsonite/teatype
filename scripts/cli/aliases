@@ -338,7 +338,7 @@ class Aliases(BaseCLI):
                 exit=True)
 
         aliases_path_default = path.join(TEATYPE_WORKSPACE_PATH, 'files', 'cli', 'aliases') # Default aliases path
-        print(aliases_path_default)
+        log(aliases_path_default)
 
         try:
             self.create_bashrc_backup() # Create a backup of the user's .bashrc file

@@ -168,7 +168,7 @@ class Chat(BaseTUI):
                 log(colorwrap('[LLM]:', 'cyan'))
                 response = llm.chat(user_input, enable_thinking=enable_thinking, show_thinking=show_thinking, stream_response=stream)
                 if not stream:
-                    print(response)
+                    log(response)
         except KeyboardInterrupt:
             println()
         

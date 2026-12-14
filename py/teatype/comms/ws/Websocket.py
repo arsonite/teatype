@@ -213,7 +213,7 @@ if __name__ == '__main__':
 
     async def main():
         async def my_hook(data):
-            print(f'Received: {data}')
+            log(f'Received: {data}')
 
         ws = Websocket('ws://localhost:12345/ws/echo', auto_connect=False)
         ws.register_callback(key='*', hook=my_hook)

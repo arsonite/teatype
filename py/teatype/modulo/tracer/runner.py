@@ -16,6 +16,7 @@ import json
 import sys
 
 # Local imports
+from teatype.logging import *
 from teatype.modulo.tracer.workhorse import Workhorse
 
 """

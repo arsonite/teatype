@@ -15,6 +15,9 @@ import io
 import shutil
 import sys
 
+# Third-party imports
+from teatype.logging import *
+
 class LiveTerm:
     """
     A reusable console renderer that updates lines in-place without clearing the screen.
@@ -101,7 +104,7 @@ class LiveTerm:
         if self._captured_output:
             captured = self._captured_output.getvalue()
             if captured:
-                print(f'\n[Suppressed output during LiveTerm session:]\n{captured}')
+                log(f'\n[Suppressed output during LiveTerm session:]\n{captured}')
         
         return False
     

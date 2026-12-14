@@ -25,17 +25,17 @@ from teatype.toolkit import kebabify
 
 # TODO: Create a seperate base class without django support
 def parse_dynamic_routes(app_name:str, search_path:str, verbose:bool=False):
-    print(f'Dynamic route registration for app "{app_name}"')
+    log(f'Dynamic route registration for app "{app_name}"')
     urlpatterns = []
     for _, module_name, _ in pkgutil.iter_modules([search_path]):
         module = importlib.import_module(f'{app_name}.resources.{module_name}')
         if verbose:
-            print('Found module:', module_name)
+            log('Found module:', module_name)
         for _, obj in vars(module).items():
             if isinstance(obj, type) and issubclass(obj, HSDBDjangoView):
                 if verbose:
-                        print(f'Found class: {obj.__name__}, is subclass of HSDBDjangoView: {issubclass(obj, HSDBDjangoView)}')
-                        print(f'Is subclass of HSDBDjangoCollection: {issubclass(obj, HSDBDjangoCollection)}')
+                        log(f'Found class: {obj.__name__}, is subclass of HSDBDjangoView: {issubclass(obj, HSDBDjangoView)}')
+                        log(f'Is subclass of HSDBDjangoCollection: {issubclass(obj, HSDBDjangoCollection)}')
 
         cls = next(
             (
@@ -47,7 +47,7 @@ def parse_dynamic_routes(app_name:str, search_path:str, verbose:bool=False):
         )
         if cls:
             if verbose:
-                print(f'Selected class: {cls.__name__}')
+                log(f'Selected class: {cls.__name__}')
         else:
             raise Exception('No valid class selected!')
 
@@ -58,8 +58,8 @@ def parse_dynamic_routes(app_name:str, search_path:str, verbose:bool=False):
             view_type = 'collection' if cls.is_collection else 'resource'
             
             urlpatterns.append(path(api_path, cls.as_view(), name=api_name))
-            print(f'    Registered route: "{api_path}" for {view_type} "{api_name}"')
-    print()
+            log(f'    Registered route: "{api_path}" for {view_type} "{api_name}"')
+    log()
     return format_suffix_patterns(urlpatterns)
 
 # TODO: Allow restricting/opting out of auto routes via a key on the model definition
@@ -73,7 +73,7 @@ def create_auto_model_routes(models:List[Type], verbose:bool=False):
     and `expand_relations` query params.
     """
     if verbose:
-        print('Auto model route registration')
+        log('Auto model route registration')
     urlpatterns = []
     for model in models:
         resource_name = kebabify(model.__name__, remove='-model', plural=False)
@@ -100,7 +100,7 @@ def create_auto_model_routes(models:List[Type], verbose:bool=False):
 
             urlpatterns.append(path(api_path, cls.as_view(), name=api_name))
             if verbose:
-                print(f'    Registered auto route: "{api_path}" for {view_type} "{api_name}"')
+                log(f'    Registered auto route: "{api_path}" for {view_type} "{api_name}"')
     if verbose:
-        print()
+        log()
     return format_suffix_patterns(urlpatterns)
