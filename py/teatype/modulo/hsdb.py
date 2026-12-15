@@ -20,6 +20,7 @@ import os
 import re
 import socket
 import time
+import typing
 from typing import List
 
 # Third-party imports
@@ -30,11 +31,11 @@ from teatype.db.hsdb import HybridStorage
 from teatype.db.hsdb.HSDBClient import HSDBClient, default_port
 from teatype.db.hsdb.HSDBMigrator import HSDBMigrator
 from teatype.db.hsdb.RawFileStructure import database_path
-from teatype.db.hsdb.tenancy import Tenancy
-from teatype.db.hsdb.core import HSDBQuery, HSDBRawFile
+from teatype.db.hsdb.tenancy import Admin, Tenancy
+from teatype.db.hsdb.core import HSDBAttribute, HSDBQuery, HSDBRawFile
 from teatype.db.hsdb.core.HSDBRawFileType import octet_stream, raw_file_type, raw_file_type_of_extension
 from teatype.io import env, path
-from teatype.logging import success, warn
+from teatype.logging import log, success, warn
 from teatype.modulo.units.application import ApplicationUnit
 
 # Ids chosen by clients end up in file names, so only allow a safe alphabet
@@ -60,7 +61,8 @@ class HSDB(ApplicationUnit):
                  cold_mode:bool=False,
                  cors_origins:str=None,
                  root_path:str=None,
-                 tenancy:Tenancy=None) -> None:
+                 tenancy:Tenancy=None,
+                 admin:Admin=None) -> None:
         # Embedded in someone else's process: no dashboard, no Redis, no background units
         super().__init__(name,
                          backend_host=host,
@@ -73,6 +75,7 @@ class HSDB(ApplicationUnit):
                          verbose_logging=False)
         self.backend.daemon = True # A non-daemon backend thread would keep the host process alive on exit
         self._tenancy = tenancy
+        self._admin = admin or (tenancy.admin if tenancy else None)
         # The interactive API docs list every route and model of the database, nobody needs them in a deployment
         self.app.router.routes = [route for route in self.app.router.routes if getattr(route, 'path', None) not in _DOC_PATHS]
         self.app.middleware('http')(self._limit_body)
@@ -93,6 +96,8 @@ class HSDB(ApplicationUnit):
             warn(f'HSDB "{name}": {self.hybrid_storage.skipped} entries could not be restored, a migration is probably missing')
         self._adopt_files()
         self._register_hsdb_routes()
+        if self._admin:
+            self._register_admin_routes()
 
     #############
     # Internals #
@@ -174,6 +179,23 @@ class HSDB(ApplicationUnit):
         attributes = model.schema()['attributes']
         return {key: float(value) if attributes.get(key, {}).get('type') == 'float' and isinstance(value, int) and not isinstance(value, bool) else value
                 for key, value in data.items()}
+
+    def _check_types(self, model:type, data:dict) -> None:
+        """
+        A value of the wrong type would be stored as it is and the entry could not be loaded at the next start, so refuse it.
+        """
+        attributes = model._attribute_cache.get(model, {})
+        for name, value in data.items():
+            attribute = attributes.get(name)
+            if not isinstance(attribute, HSDBAttribute):
+                continue # Relations have their own check, unknown keys are ignored by the model
+            if value is None:
+                if attribute.required:
+                    raise HTTPException(400, f'{name} is required')
+                continue
+            expected = typing.get_origin(attribute.type) or attribute.type
+            if isinstance(expected, type) and (not isinstance(value, expected) or (expected is not bool and isinstance(value, bool) and expected is int)):
+                raise HTTPException(400, f'{name} must be of type {expected.__name__}')
 
     def _check_relations(self, model:type, data:dict, owner:str=None) -> None:
         """
@@ -354,6 +376,7 @@ class HSDB(ApplicationUnit):
         before = self._entry(model, id, owner)
         read_only = _COMPUTED + ((self._tenancy.attribute,) if self._tenancy else ())
         data = self._coerce(self._model(model), {key: value for key, value in data.items() if key not in read_only}) # Computed fields and the owner are not client-writable
+        self._check_types(self._model(model), data)
         self._check_relations(self._model(model), data, owner)
         files = self._files_of(before)
         self._store_files(self._model(model), data, before.model.serialize(before))
@@ -467,6 +490,88 @@ class HSDB(ApplicationUnit):
         self.add_route('/hsdb/{model}/{id}', update, methods=['PATCH'])
         self.add_route('/hsdb/{model}/{id}', delete, methods=['DELETE'])
 
+    #################
+    # Administration #
+    #################
+
+    def _admin_row(self, entry:object) -> dict:
+        # Unlike for the users of an app, the owner is part of what an administrator sees
+        return entry.model.serialize(entry, include_relations=True)
+
+    def _admin_entries(self, model_class:type) -> list:
+        try:
+            return HSDBQuery.from_params(model_class, {}).collect()
+        except KeyError: # HSDBQuery raises on a completely empty database
+            return []
+
+    def _admin_owner(self, entry:object) -> str|None:
+        return getattr(getattr(entry, self._tenancy.attribute, None), '_value', None) if self._tenancy else None
+
+    def _register_admin_routes(self) -> None:
+        """
+        /hsdb-admin: every entry of every user, for the administrator of the database (see Admin). Not meant to be reached by
+        browsers directly, homepie's auth server calls it with an admin assertion that it only signs for its administrators.
+        """
+        admin = self._admin
+
+        def writable(request:Request) -> str:
+            administrator = admin.resolve(request)
+            if admin.read_only:
+                raise HTTPException(403, 'This database is read-only')
+            return administrator
+
+        def overview(request:Request) -> dict:
+            admin.resolve(request)
+            models = {}
+            for name, model in self._models.items():
+                try:
+                    count = model.count()
+                except KeyError:
+                    count = 0
+                models[name] = {'count': count, 'schema': model.schema()}
+            return {'name': self.name,
+                    'owner_attribute': self._tenancy.attribute if self._tenancy else None,
+                    'read_only': admin.read_only,
+                    'models': models}
+
+        def entries(model:str, request:Request, limit:int=50, offset:int=0, q:str='', owner:str='') -> dict:
+            admin.resolve(request)
+            model_class = self._model(model)
+            if not 1 <= limit <= 200 or offset < 0:
+                raise HTTPException(400, 'limit is 1-200 and offset at least 0')
+            found = self._admin_entries(model_class)
+            if owner:
+                found = [entry for entry in found if self._admin_owner(entry) == owner]
+            # Newest first; the values may be of different types, so compare their text
+            found.sort(key=lambda entry: str(getattr(getattr(entry, 'created_at', None), '_value', '')), reverse=True)
+            if q:
+                needle = q.lower()
+                found = [entry for entry in found if needle in json.dumps(self._admin_row(entry), default=str).lower()]
+            page = found[offset:offset + limit]
+            return {'limit': limit, 'offset': offset, 'rows': [self._admin_row(entry) for entry in page], 'total': len(found)}
+
+        def update(model:str, id:str, data:dict, request:Request) -> dict:
+            administrator = writable(request)
+            owner = self._admin_owner(self._entry(model, id))
+            try:
+                entry = self._update_entry(model, id, data, owner) # Relations stay within the user the entry belongs to
+            except (TypeError, ValueError, AttributeError) as exc:
+                raise HTTPException(400, f'Invalid value: {exc}')
+            log(f'HSDB "{self.name}": administrator {administrator} changed {model} {id}: {sorted(data)}')
+            return self._admin_row(entry)
+
+        def delete(model:str, id:str, request:Request) -> dict:
+            administrator = writable(request)
+            owner = self._admin_owner(self._entry(model, id))
+            result = self._delete_entry(model, id, owner)
+            log(f'HSDB "{self.name}": administrator {administrator} deleted {model} {id}')
+            return result
+
+        self.add_route('/hsdb-admin', overview)
+        self.add_route('/hsdb-admin/{model}', entries)
+        self.add_route('/hsdb-admin/{model}/{id}', update, methods=['PATCH'])
+        self.add_route('/hsdb-admin/{model}/{id}', delete, methods=['DELETE'])
+
     ##############
     # Public API #
     ##############
@@ -505,12 +610,14 @@ class _HSDBRegistry:
              port:int=None,
              root_path:str=None,
              startup_timeout:float=10.0,
-             tenancy:Tenancy=None) -> HSDBClient:
+             tenancy:Tenancy=None,
+             admin:Admin=None) -> HSDBClient:
         """
         Host the database `name` in this process, or connect if another process already does.
         Returns a client either way; `client.server` is set only for the host. `cors_origins` is a regex of
         browser origins allowed to call the server (none by default, i.e. no CORS headers). With `tenancy` (see
-        teatype.db.hsdb.tenancy) every entry belongs to a user and a request only reaches its own entries.
+        teatype.db.hsdb.tenancy) every entry belongs to a user and a request only reaches its own entries. `admin` (default: the
+        admin of the tenancy) opens /hsdb-admin, which shows and changes the entries of all users to the administrator.
         Pending migrations from `migrations_path` (default: folder "migrations" next to the calling script, relative paths
         are relative to it) run before the server starts, `migrations_cold_mode` (default: env HSDB_MIGRATIONS_COLD_MODE)
         only simulates them. Cold-mode databases have nothing on disk and never migrate.
@@ -554,7 +661,7 @@ class _HSDBRegistry:
                 lock.close()
                 raise
 
-        server = HSDB.create(name=name, models=models, host=host, port=port, cold_mode=cold_mode, cors_origins=cors_origins, root_path=root_path, tenancy=tenancy)
+        server = HSDB.create(name=name, models=models, host=host, port=port, cold_mode=cold_mode, cors_origins=cors_origins, root_path=root_path, tenancy=tenancy, admin=admin)
         server.start()
         probe = HSDBClient(host, server.backend_port)
         deadline = time.monotonic() + startup_timeout

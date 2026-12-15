@@ -286,6 +286,12 @@ database per-user. `user_id` is an attribute of `HSDBModel` itself (optional), m
 -   Existing data is tagged by a migration (`user_id` stamped with `legacy_owner_id()`: `HSDB_LEGACY_OWNER_ID` or the
     `legacy_owner` of homepie's `users.json`). Run the migration only after the auth server created the ids, and back up the
     database first, it rewrites every entry file.
+-   Admin plane: with a tenancy the server also serves `/hsdb-admin` (overview), `/hsdb-admin/{model}` (all entries of all users,
+    `limit`, `offset`, `q`, `owner`) and `PATCH`/`DELETE /hsdb-admin/{model}/{id}`. It only accepts `X-Homepie-Admin-Assertion`
+    (`admin1.<user id>.<expires>.<hmac>`, 30 s, a different message than `v1`, so a user's assertion is no admin credential).
+    `signed_header_admin(<key file>, read_only=True)` gives a database without tenancy an admin plane that cannot change
+    anything, `signed_header_owner(..., admin=False)` leaves it off. Edits keep the entry's owner.
+-   Values are type-checked on every update (also `/hsdb/`): a wrong type is a `400` instead of an entry that no longer loads.
 -   Without `tenancy=` nothing changes (single-user, no checks).
 -   Tests: `py/tests/ci-cd/test_hsdb_tenancy.py`.
 

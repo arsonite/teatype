@@ -36,21 +36,35 @@ It must never be taken from a plain header, anybody who can reach the port could
 """
 
 ASSERTION_VERSION = 'v1'
+# The administrator's assertion has its own version, which the signature covers: an assertion of an ordinary user can never pass as one
+ADMIN_ASSERTION_VERSION = 'admin1'
+
+class Admin:
+    """
+    Who may use the administration routes (/hsdb-admin) of a database, which see and change the entries of all users.
+    `resolve` returns the id of the administrator or raises HTTPException(401). A `read_only` database can be viewed but not
+    changed, for data that is derived from somewhere else.
+    """
+    def __init__(self, resolve:Callable[[Request], str], read_only:bool=False) -> None:
+        self.read_only = read_only
+        self.resolve = resolve
 
 class Tenancy:
     """
     How a database tells whose request it is. `resolve` returns the id of the user or raises HTTPException(401).
+    `admin` (optional) decides who may use the administration routes.
     """
-    def __init__(self, resolve:Callable[[Request], str], attribute:str='user_id') -> None:
+    def __init__(self, resolve:Callable[[Request], str], attribute:str='user_id', admin:Admin=None) -> None:
+        self.admin = admin
         self.attribute = attribute
         self.resolve = resolve
 
-def verify_assertion(key:bytes, token:str, now:float=None) -> str|None:
+def verify_assertion(key:bytes, token:str, now:float=None, version:str=ASSERTION_VERSION) -> str|None:
     """
     The user id of a valid, unexpired assertion, otherwise None.
     """
     parts = token.split('.')
-    if len(parts) != 4 or parts[0] != ASSERTION_VERSION:
+    if len(parts) != 4 or parts[0] != version:
         return None
     version, user_id, expires, mac = parts
     expected = hmac.new(key, f'{version}.{user_id}.{expires}'.encode(), hashlib.sha256).hexdigest()
@@ -63,17 +77,16 @@ def verify_assertion(key:bytes, token:str, now:float=None) -> str|None:
         return None
     return user_id
 
-def sign_assertion(key:bytes, user_id:str, ttl:int=60, now:float=None) -> str:
+def sign_assertion(key:bytes, user_id:str, ttl:int=60, now:float=None, version:str=ASSERTION_VERSION) -> str:
     """
     For tests and trusted tools, the auth server has its own copy of this.
     """
-    payload = f'{ASSERTION_VERSION}.{user_id}.{int((time.time() if now is None else now) + ttl)}'
+    payload = f'{version}.{user_id}.{int((time.time() if now is None else now) + ttl)}'
     return f'{payload}.{hmac.new(key, payload.encode(), hashlib.sha256).hexdigest()}'
 
-def signed_header_owner(key_file:str, header:str='X-Homepie-Assertion', attribute:str='user_id') -> Tenancy:
+def _key_reader(key_file:str) -> Callable[[], bytes]:
     """
-    Tenancy from an identity assertion in a request header. The key file is read again when it changes, a missing or empty
-    key file means nobody gets in.
+    The key of the file, read again when it changes. A missing file gives an empty key, which nobody can sign with.
     """
     cache = {'signature': None, 'key': b''}
 
@@ -88,6 +101,32 @@ def signed_header_owner(key_file:str, header:str='X-Homepie-Assertion', attribut
                 cache.update(signature=signature, key=handle.read().strip())
         return cache['key']
 
+    return key
+
+def signed_header_admin(key_file:str, header:str='X-Homepie-Admin-Assertion', read_only:bool=False) -> Admin:
+    """
+    Administrator access from the admin assertion homepie's auth server signs for its administrators (never for anybody
+    else) and sends from its own process, so it never reaches a browser. Without a valid one the routes answer 401.
+    """
+    key = _key_reader(key_file)
+
+    def resolve(request:Request) -> str:
+        secret = key()
+        token = request.headers.get(header)
+        user_id = verify_assertion(secret, token, version=ADMIN_ASSERTION_VERSION) if secret and token else None
+        if not user_id:
+            raise HTTPException(401, 'Not authenticated')
+        return user_id
+
+    return Admin(resolve, read_only=read_only)
+
+def signed_header_owner(key_file:str, header:str='X-Homepie-Assertion', attribute:str='user_id', admin:bool=True) -> Tenancy:
+    """
+    Tenancy from an identity assertion in a request header. The key file is read again when it changes, a missing or empty
+    key file means nobody gets in. The database also gets the administration routes for the admin assertion of the same key.
+    """
+    key = _key_reader(key_file)
+
     def resolve(request:Request) -> str:
         secret = key()
         token = request.headers.get(header)
@@ -96,7 +135,7 @@ def signed_header_owner(key_file:str, header:str='X-Homepie-Assertion', attribut
             raise HTTPException(401, 'Not authenticated')
         return user_id
 
-    return Tenancy(resolve, attribute)
+    return Tenancy(resolve, attribute, signed_header_admin(key_file) if admin else None)
 
 def legacy_owner_id() -> str:
     """

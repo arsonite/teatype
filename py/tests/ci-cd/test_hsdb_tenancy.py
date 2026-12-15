@@ -17,7 +17,7 @@ import os
 import pytest
 from fastapi.testclient import TestClient
 from teatype.db.hsdb.core import HSDBAttribute, HSDBModel, HSDBRelation
-from teatype.db.hsdb.tenancy import Tenancy, sign_assertion, signed_header_owner, verify_assertion
+from teatype.db.hsdb.tenancy import ADMIN_ASSERTION_VERSION, Admin, Tenancy, sign_assertion, signed_header_admin, signed_header_owner, verify_assertion
 from teatype.io.tempdir import tempdir
 from teatype.modulo.hsdb import HSDB
 
@@ -52,6 +52,12 @@ def test_assertion_vector_matches_the_homepie_auth_server():
     assert verify_assertion(b'contract-key', token, now=1059) == 'user123'
     assert verify_assertion(b'contract-key', token, now=1060) is None
     assert verify_assertion(b'contract-key', token.replace('user123', 'someone'), now=1000) is None
+
+def test_admin_assertion_vector_matches_the_homepie_auth_server():
+    token = 'admin1.user123.1030.ea3173eea7d046d827c7e0a7c320f0d01076973b3f2e74a36c8426279b96defe'
+    assert sign_assertion(b'contract-key', 'user123', ttl=30, now=1000, version=ADMIN_ASSERTION_VERSION) == token
+    assert verify_assertion(b'contract-key', token, now=1029, version=ADMIN_ASSERTION_VERSION) == 'user123'
+    assert verify_assertion(b'contract-key', token, now=1029) is None # Not valid as the assertion of a user
 
 def test_requests_without_valid_assertion_get_401(api):
     client, _ = api
@@ -106,3 +112,72 @@ def test_a_tenancy_with_an_attribute_the_models_lack_is_refused():
     with tempdir(_SCRATCH) as folder:
         with pytest.raises(ValueError, match='owner'):
             HSDB.create(name='tenancy-bad', models=[Folder], port=18997, root_path=folder, tenancy=Tenancy(lambda request: 'alice', attribute='owner'))
+
+
+def _admin(user:str='root', key:bytes=KEY) -> dict:
+    return {'X-Homepie-Admin-Assertion': sign_assertion(key, user, version=ADMIN_ASSERTION_VERSION)}
+
+def _seed(client:TestClient) -> tuple:
+    alice = client.post('/hsdb/Folder', json={'name': 'a'}, headers=_as('alice')).json()['id']
+    bob = client.post('/hsdb/Folder', json={'name': 'b'}, headers=_as('bob')).json()['id']
+    return alice, bob
+
+def test_admin_routes_need_an_admin_assertion_not_a_user_one(api):
+    client, _ = api
+    _seed(client)
+    assert client.get('/hsdb-admin').status_code == 401
+    assert client.get('/hsdb-admin/Folder', headers=_as('alice')).status_code == 401 # An ordinary assertion is not an admin one
+    assert client.get('/hsdb-admin/Folder', headers={'X-Homepie-Admin-Assertion': sign_assertion(KEY, 'alice')}).status_code == 401 # Neither with the header swapped
+    assert client.get('/hsdb-admin/Folder', headers=_admin(key=b'another-key')).status_code == 401
+    assert client.get('/hsdb/Folder', headers=_admin()).status_code == 401 # And the admin one is no user
+    assert client.get('/hsdb-admin/Folder', headers=_admin()).status_code == 200
+
+def test_admin_sees_the_entries_of_all_users_with_their_owner(api):
+    client, _ = api # The server of a test process keeps the entries of the earlier tests, so this one has its own users
+    erin = client.post('/hsdb/Folder', json={'name': 'erin-folder'}, headers=_as('erin')).json()['id']
+    frank = client.post('/hsdb/Folder', json={'name': 'frank-folder'}, headers=_as('frank')).json()['id']
+    everything = client.get('/hsdb-admin/Folder?limit=200', headers=_admin()).json()['rows']
+    assert {row['id']: row['user_id'] for row in everything if row['id'] in (erin, frank)} == {erin: 'erin', frank: 'frank'}
+    assert [row['id'] for row in client.get('/hsdb-admin/Folder?owner=frank', headers=_admin()).json()['rows']] == [frank]
+    assert [row['id'] for row in client.get('/hsdb-admin/Folder?q=ERIN-FOLDER', headers=_admin()).json()['rows']] == [erin]
+    assert client.get('/hsdb-admin/Folder?limit=200', headers=_admin()).json()['total'] >= 2
+    assert len(client.get('/hsdb-admin/Folder?limit=1', headers=_admin()).json()['rows']) == 1
+    assert client.get('/hsdb-admin/Folder?limit=0', headers=_admin()).status_code == 400
+    overview = client.get('/hsdb-admin', headers=_admin()).json()
+    assert overview['models']['Folder']['count'] >= 2 and overview['read_only'] is False
+
+def test_admin_changes_and_deletes_any_entry_but_not_its_owner(api):
+    client, _ = api
+    alice, _ = _seed(client)
+    changed = client.patch(f'/hsdb-admin/Folder/{alice}', json={'name': 'renamed', 'user_id': 'bob'}, headers=_admin())
+    assert changed.status_code == 200 and changed.json()['name'] == 'renamed' and changed.json()['user_id'] == 'alice'
+    assert client.get(f'/hsdb/Folder/{alice}', headers=_as('alice')).json()['name'] == 'renamed'
+    assert client.patch(f'/hsdb-admin/Folder/{alice}', json={'name': 5}, headers=_admin()).status_code == 400
+    assert client.patch(f'/hsdb/Folder/{alice}', json={'name': None}, headers=_as('alice')).status_code == 400 # The apps' own API refuses it as well
+    assert client.delete(f'/hsdb-admin/Folder/{alice}', headers=_admin()).json()['deleted'] is True
+    assert client.get(f'/hsdb/Folder/{alice}', headers=_as('alice')).status_code == 404
+    assert client.delete(f'/hsdb-admin/Folder/{alice}', headers=_admin()).status_code == 404
+
+def test_admin_keeps_relations_within_the_owner_of_the_entry(api):
+    client, _ = api
+    alice, bob = _seed(client)
+    note = client.post('/hsdb/Note', json={'title': 't', 'folder': alice}, headers=_as('alice')).json()['id']
+    assert client.patch(f'/hsdb-admin/Note/{note}', json={'folder': bob}, headers=_admin()).status_code == 400
+
+def test_read_only_admin_can_look_but_not_touch(tmp_path):
+    with tempdir(_SCRATCH) as folder:
+        key_file = os.path.join(folder, 'assertion.key')
+        with open(key_file, 'w') as handle:
+            handle.write(KEY.decode())
+        server = HSDB.create(name='readonly', models=[Folder, Note], port=18997, root_path=folder, admin=signed_header_admin(key_file, read_only=True))
+        client = TestClient(server.app)
+        created = client.post('/hsdb/Folder', json={'name': 'x'}).json()['id'] # Without tenancy the database is open to its own API
+        assert created in [row['id'] for row in client.get('/hsdb-admin/Folder', headers=_admin()).json()['rows']]
+        assert client.patch(f'/hsdb-admin/Folder/{created}', json={'name': 'y'}, headers=_admin()).status_code == 403
+        assert client.delete(f'/hsdb-admin/Folder/{created}', headers=_admin()).status_code == 403
+        assert client.get('/hsdb-admin/Folder').status_code == 401
+
+def test_a_database_without_admin_has_no_admin_routes():
+    with tempdir(_SCRATCH) as folder:
+        client = TestClient(HSDB.create(name='plain', models=[Folder], port=18996, root_path=folder).app)
+        assert client.get('/hsdb-admin').status_code == 404
