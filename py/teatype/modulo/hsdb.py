@@ -24,12 +24,13 @@ from typing import List
 
 # Third-party imports
 from fastapi import HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from teatype.db.hsdb import HybridStorage
 from teatype.db.hsdb.HSDBClient import HSDBClient, default_port
 from teatype.db.hsdb.HSDBMigrator import HSDBMigrator
 from teatype.db.hsdb.RawFileStructure import database_path
+from teatype.db.hsdb.tenancy import Tenancy
 from teatype.db.hsdb.core import HSDBQuery, HSDBRawFile
 from teatype.db.hsdb.core.HSDBRawFileType import octet_stream, raw_file_type, raw_file_type_of_extension
 from teatype.io import env, path
@@ -43,6 +44,8 @@ _BULK_ACTIONS = ('create', 'update', 'delete') # Applied in this order, results 
 _BULK_LIMIT = 1000
 _LEGACY_FILE = re.compile(r'rawfiles/([0-9a-f]{64}\.[a-z0-9]{1,8})') # Files of the first version, kept in rawfiles/ itself
 _DATA_URL = re.compile(r'data:([\w.+/-]+);base64,(.*)', re.DOTALL)
+_BODY_LIMIT = 25 * 1024 * 1024 # Bytes of a request body, nothing of the apps comes close
+_DOC_PATHS = ('/docs', '/redoc', '/openapi.json', '/docs/oauth2-redirect')
 
 class HSDB(ApplicationUnit):
     """
@@ -56,7 +59,8 @@ class HSDB(ApplicationUnit):
                  *,
                  cold_mode:bool=False,
                  cors_origins:str=None,
-                 root_path:str=None) -> None:
+                 root_path:str=None,
+                 tenancy:Tenancy=None) -> None:
         # Embedded in someone else's process: no dashboard, no Redis, no background units
         super().__init__(name,
                          backend_host=host,
@@ -68,6 +72,14 @@ class HSDB(ApplicationUnit):
                          log_level='warning',
                          verbose_logging=False)
         self.backend.daemon = True # A non-daemon backend thread would keep the host process alive on exit
+        self._tenancy = tenancy
+        # The interactive API docs list every route and model of the database, nobody needs them in a deployment
+        self.app.router.routes = [route for route in self.app.router.routes if getattr(route, 'path', None) not in _DOC_PATHS]
+        self.app.middleware('http')(self._limit_body)
+        for model in models:
+            if tenancy and tenancy.attribute not in model.schema()['attributes']:
+                raise ValueError(f'{model.__name__} needs the attribute "{tenancy.attribute}" = HSDBAttribute(str, required=True) '
+                                 f'to belong to a user, or the database must be hosted without tenancy')
         if cors_origins:
             self.app.add_middleware(CORSMiddleware, allow_origin_regex=cors_origins, allow_methods=['*'], allow_headers=['*'])
         self.hybrid_storage = HybridStorage(models=models, root_path=root_path, cold_mode=cold_mode, name=name)
@@ -92,26 +104,65 @@ class HSDB(ApplicationUnit):
     def _print_startup_banner(self) -> None:
         success(f'HSDB serving {len(self._models)} models on http://{self.backend_host}:{self.backend_port}')
 
+    async def _limit_body(self, request:Request, call_next):
+        declared = request.headers.get('content-length', '')
+        if declared.isdigit() and int(declared) > _BODY_LIMIT:
+            return JSONResponse({'detail': 'Request body too large'}, status_code=413)
+        return await call_next(request)
+
+    #############
+    # Tenancy   #
+    #############
+
+    def _owner(self, request:Request) -> str|None:
+        """
+        The user of a request (401 if it does not say who it is), None for a database without tenancy.
+        """
+        return self._tenancy.resolve(request) if self._tenancy else None
+
+    def _owns(self, entry:object, owner:str|None) -> bool:
+        if owner is None:
+            return True
+        return getattr(getattr(entry, self._tenancy.attribute, None), '_value', None) == owner
+
+    def _hide_owner(self, value:object) -> object:
+        """
+        The owner is the server's business, clients never see it (nor have to send it back).
+        """
+        if not self._tenancy:
+            return value
+        if isinstance(value, dict):
+            return {key: self._hide_owner(item) for key, item in value.items() if key != self._tenancy.attribute}
+        if isinstance(value, list):
+            return [self._hide_owner(item) for item in value]
+        return value
+
+    def counts(self) -> dict:
+        """
+        Number of entries per model, for the host process (over HTTP the counts are not given out with tenancy).
+        """
+        return {name: model.count() for name, model in self._models.items()}
+
     def _model(self, name:str) -> type:
         if name not in self._models:
             raise HTTPException(404, f'Unknown model "{name}"')
         return self._models[name]
 
-    def _entry(self, model_name:str, id:str) -> object:
+    def _entry(self, model_name:str, id:str, owner:str=None) -> object:
         model = self._model(model_name)
         try:
             entry = self.hybrid_storage.fetch_entry(id)
         except KeyError:
             raise HTTPException(404, f'No {model_name} with id "{id}"')
-        if entry.model is not model: # Ids are global, so guard against cross-model access
+        if entry.model is not model or not self._owns(entry, owner): # Ids are global, so guard against cross-model and cross-user access
             raise HTTPException(404, f'No {model_name} with id "{id}"')
         return entry
 
     def _serialize(self, entry:object, request:Request, relations:bool=False) -> dict:
         flag = lambda key: request.query_params.get(key, '').lower() in ('1', 'true', 'yes')
-        return entry.model.serialize(entry,
-                                     include_relations=flag('include_relations') or relations,
-                                     expand_relations=flag('expand_relations'))
+        return self._hide_owner(entry.model.serialize(entry,
+                                                      include_relations=flag('include_relations') or relations,
+                                                      expand_relations=flag('expand_relations')))
 
     def _relations(self, model:type) -> dict:
         return model.schema()['relations']
@@ -124,7 +175,7 @@ class HSDB(ApplicationUnit):
         return {key: float(value) if attributes.get(key, {}).get('type') == 'float' and isinstance(value, int) and not isinstance(value, bool) else value
                 for key, value in data.items()}
 
-    def _check_relations(self, model:type, data:dict) -> None:
+    def _check_relations(self, model:type, data:dict, owner:str=None) -> None:
         """
         Relation values are ids of existing entries of the target model, null unsets an optional relation.
         """
@@ -138,7 +189,7 @@ class HSDB(ApplicationUnit):
                 found = self.hybrid_storage.fetch_entry(data[name])
             except (KeyError, TypeError):
                 found = None
-            if found is None or (target and found.model is not target):
+            if found is None or (target and found.model is not target) or not self._owns(found, owner):
                 raise HTTPException(400, f'{name} must be the id of an existing {relation["target_model"]}')
 
     def _adopt_files(self) -> None:
@@ -248,13 +299,40 @@ class HSDB(ApplicationUnit):
         for file in paths:
             self.hybrid_storage.rf_handler.delete_raw_file(file)
 
+    def _hide_schema_owner(self, schema:dict) -> dict:
+        if not self._tenancy:
+            return schema
+        attributes = {name: spec for name, spec in schema['attributes'].items() if name != self._tenancy.attribute}
+        return {**schema, 'attributes': attributes}
+
+    def _files_of_owner(self, owner:str) -> set:
+        """
+        The paths of the files the entries of a user point to.
+        """
+        files = set()
+        for model in self._models.values():
+            fields = self._raw_fields(model)
+            if not fields:
+                continue
+            try:
+                entries = HSDBQuery.from_params(model, {}).collect()
+            except KeyError:
+                continue
+            for entry in entries:
+                if self._owns(entry, owner):
+                    row = model.serialize(entry)
+                    files.update(row.get(name) for name in fields)
+        return files
+
     def _files_of(self, entry:object) -> list:
         row = entry.model.serialize(entry)
         return [row.get(name) for name in self._raw_fields(entry.model)]
 
-    def _create_entry(self, model:str, data:dict) -> dict:
+    def _create_entry(self, model:str, data:dict, owner:str=None) -> dict:
         model_class = self._model(model)
         data = self._coerce(model_class, data)
+        if owner:
+            data[self._tenancy.attribute] = owner # Whatever the client sent is replaced
         entry_id = data.pop('id', None) # Optional: lets the client use its own id as the entry id
         if entry_id is not None:
             if not isinstance(entry_id, str) or not _ENTRY_ID.fullmatch(entry_id):
@@ -264,18 +342,19 @@ class HSDB(ApplicationUnit):
                 raise HTTPException(409, f'An entry with id "{entry_id}" already exists')
             except KeyError:
                 pass
-        self._check_relations(model_class, data)
+        self._check_relations(model_class, data, owner)
         self._store_files(model_class, data)
         # Cold mode never yields a file, which create_entry would report as a failed write (410)
         entry, return_code = self.hybrid_storage.create_entry(model_class, data, write=not self.hybrid_storage.rf_handler.cold_mode, entry_id=entry_id)
         if return_code != 200:
             raise HTTPException(return_code, 'Entry could not be created, see server log')
-        return entry
+        return self._hide_owner(entry)
 
-    def _update_entry(self, model:str, id:str, data:dict) -> object:
-        before = self._entry(model, id)
-        data = self._coerce(self._model(model), {key: value for key, value in data.items() if key not in _COMPUTED}) # Computed fields are not client-writable
-        self._check_relations(self._model(model), data)
+    def _update_entry(self, model:str, id:str, data:dict, owner:str=None) -> object:
+        before = self._entry(model, id, owner)
+        read_only = _COMPUTED + ((self._tenancy.attribute,) if self._tenancy else ())
+        data = self._coerce(self._model(model), {key: value for key, value in data.items() if key not in read_only}) # Computed fields and the owner are not client-writable
+        self._check_relations(self._model(model), data, owner)
         files = self._files_of(before)
         self._store_files(self._model(model), data, before.model.serialize(before))
         entry, return_code = self.hybrid_storage.update_entry(id, data)
@@ -284,23 +363,23 @@ class HSDB(ApplicationUnit):
         self._release_files(files)
         return entry
 
-    def _delete_entry(self, model:str, id:str) -> dict:
-        files = self._files_of(self._entry(model, id))
+    def _delete_entry(self, model:str, id:str, owner:str=None) -> dict:
+        files = self._files_of(self._entry(model, id, owner))
         self.hybrid_storage.delete_entry(id)
         self._release_files(files)
         return {'deleted': True, 'id': id}
 
-    def _bulk_item(self, model:str, action:str, item:object) -> dict:
+    def _bulk_item(self, model:str, action:str, item:object, owner:str=None) -> dict:
         """
         One operation of a bulk request. A failing item only reports its own error, the others are still applied.
         """
         try:
             if action == 'create':
-                return {'ok': True, 'data': self._create_entry(model, item)}
+                return {'ok': True, 'data': self._create_entry(model, item, owner)}
             if action == 'update':
-                entry = self._update_entry(model, item['id'], item['data'])
-                return {'ok': True, 'data': entry.model.serialize(entry)}
-            return {'ok': True, 'data': self._delete_entry(model, item)}
+                entry = self._update_entry(model, item['id'], item['data'], owner)
+                return {'ok': True, 'data': self._hide_owner(entry.model.serialize(entry))}
+            return {'ok': True, 'data': self._delete_entry(model, item, owner)}
         except HTTPException as exc:
             return {'ok': False, 'status': exc.status_code, 'error': exc.detail}
         except (KeyError, TypeError, AttributeError, ValueError):
@@ -308,18 +387,23 @@ class HSDB(ApplicationUnit):
 
     def _register_hsdb_routes(self) -> None:
         def info() -> dict:
+            # Anybody may ask whether the server is up, with tenancy the sizes of the tables are nobody's business
             return {'service': 'hsdb',
                     'name': self.name,
                     'pid': os.getpid(),
-                    'models': {name: model.count() for name, model in self._models.items()}}
+                    'models': {} if self._tenancy else self.counts()}
 
-        def schema() -> dict:
-            return {name: model.schema() for name, model in self._models.items()}
+        def schema(request:Request) -> dict:
+            self._owner(request)
+            return {name: self._hide_schema_owner(model.schema()) for name, model in self._models.items()}
 
         def query(model:str, request:Request) -> list:
+            owner = self._owner(request)
             model_class = self._model(model)
             relations = self._relations(model_class)
             params = dict(request.query_params)
+            if owner:
+                params.pop(self._tenancy.attribute, None)
             fields = params.pop('fields', None) # HSDBQuery's own 'fields' only supports one field and yields non-models
             # ?<relation>=<id> filters by the related entry, HSDBQuery cannot compare relations
             relation_filters = {name: params.pop(name) for name in list(params) if name in relations}
@@ -329,41 +413,47 @@ class HSDB(ApplicationUnit):
                 entries = HSDBQuery.from_params(model_class, params).collect()
             except KeyError: # HSDBQuery raises on a completely empty database
                 entries = []
+            entries = [entry for entry in entries if self._owns(entry, owner)]
             rows = [self._serialize(entry, request, relations=with_relations) for entry in entries]
             rows = [row for row in rows if all(row.get(name) == value for name, value in relation_filters.items())]
             if wanted:
                 rows = [{key: row[key] for key in wanted if key in row} for row in rows]
             return rows
 
-        def create(model:str, data:dict) -> dict:
-            return self._create_entry(model, data)
+        def create(model:str, data:dict, request:Request) -> dict:
+            return self._create_entry(model, data, self._owner(request))
 
         def get_one(model:str, id:str, request:Request) -> dict:
-            return self._serialize(self._entry(model, id), request)
+            return self._serialize(self._entry(model, id, self._owner(request)), request)
 
         def update(model:str, id:str, data:dict, request:Request) -> dict:
-            return self._serialize(self._update_entry(model, id, data), request)
+            return self._serialize(self._update_entry(model, id, data, self._owner(request)), request)
 
-        def delete(model:str, id:str) -> dict:
-            return self._delete_entry(model, id)
+        def delete(model:str, id:str, request:Request) -> dict:
+            return self._delete_entry(model, id, self._owner(request))
 
-        def bulk(model:str, body:dict) -> dict:
+        def bulk(model:str, body:dict, request:Request) -> dict:
+            owner = self._owner(request)
             self._model(model)
             unknown = set(body) - set(_BULK_ACTIONS)
             if unknown:
                 raise HTTPException(400, f'Unknown bulk actions {sorted(unknown)}, expected {list(_BULK_ACTIONS)}')
             if sum(len(body.get(action) or []) for action in _BULK_ACTIONS) > _BULK_LIMIT:
                 raise HTTPException(413, f'At most {_BULK_LIMIT} operations per bulk request')
-            return {action: [self._bulk_item(model, action, item) for item in body.get(action) or []] for action in _BULK_ACTIONS}
+            return {action: [self._bulk_item(model, action, item, owner) for item in body.get(action) or []] for action in _BULK_ACTIONS}
 
-        def get_file(folder:str, name:str) -> FileResponse:
+        def get_file(folder:str, name:str, request:Request) -> FileResponse:
+            owner = self._owner(request)
+            if owner and f'rawfiles/{folder}/{name}' not in self._files_of_owner(owner):
+                raise HTTPException(404, 'No such file')
             absolute_path = self.hybrid_storage.rf_handler.raw_file_path(f'rawfiles/{folder}/{name}')
             if not absolute_path:
                 raise HTTPException(404, 'No such file')
             extension = name.rsplit('.', 1)[1]
             media_type = (raw_file_type_of_extension(extension) or octet_stream).mime
             # Named by its content, so it never changes
-            return FileResponse(absolute_path, media_type=media_type, headers={'Cache-Control': 'public, max-age=31536000, immutable'})
+            cache = 'private' if owner else 'public' # Shared caches must not hand a file to someone who may not have it
+            return FileResponse(absolute_path, media_type=media_type, headers={'Cache-Control': f'{cache}, max-age=31536000, immutable'})
 
         # Plain functions on purpose: FastAPI runs them in its threadpool, so big queries don't block the event loop
         # Files are written through the attributes of a model; this only reads them (the path of an attribute value is /hsdb/<path>)
@@ -414,11 +504,13 @@ class _HSDBRegistry:
              migrations_path:str=None,
              port:int=None,
              root_path:str=None,
-             startup_timeout:float=10.0) -> HSDBClient:
+             startup_timeout:float=10.0,
+             tenancy:Tenancy=None) -> HSDBClient:
         """
         Host the database `name` in this process, or connect if another process already does.
         Returns a client either way; `client.server` is set only for the host. `cors_origins` is a regex of
-        browser origins allowed to call the server (none by default, i.e. no CORS headers).
+        browser origins allowed to call the server (none by default, i.e. no CORS headers). With `tenancy` (see
+        teatype.db.hsdb.tenancy) every entry belongs to a user and a request only reaches its own entries.
         Pending migrations from `migrations_path` (default: folder "migrations" next to the calling script, relative paths
         are relative to it) run before the server starts, `migrations_cold_mode` (default: env HSDB_MIGRATIONS_COLD_MODE)
         only simulates them. Cold-mode databases have nothing on disk and never migrate.
@@ -462,7 +554,7 @@ class _HSDBRegistry:
                 lock.close()
                 raise
 
-        server = HSDB.create(name=name, models=models, host=host, port=port, cold_mode=cold_mode, cors_origins=cors_origins, root_path=root_path)
+        server = HSDB.create(name=name, models=models, host=host, port=port, cold_mode=cold_mode, cors_origins=cors_origins, root_path=root_path, tenancy=tenancy)
         server.start()
         probe = HSDBClient(host, server.backend_port)
         deadline = time.monotonic() + startup_timeout

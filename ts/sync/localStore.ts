@@ -14,7 +14,9 @@
  */
 
 // The local copy of an app's data lives in IndexedDB, localStorage ends at about 5 MB. Values are stored as they
-// are, not as JSON text. One database per app with a single key-value object store.
+// are, not as JSON text. One database per app (and user, see identity.ts) with a single key-value object store.
+
+import { scopedName } from './identity';
 
 interface iLocalStore {
     /** Deletes everything of the app from this device */
@@ -33,7 +35,7 @@ const createLocalStore = (name: string): iLocalStore => {
 
     const open = (): Promise<IDBDatabase> => {
         opened ??= new Promise((resolve, reject) => {
-            const request = indexedDB.open(name, 1);
+            const request = indexedDB.open(scopedName(name), 1);
             request.onupgradeneeded = () => request.result.createObjectStore(STORE);
             request.onsuccess = () => resolve(request.result);
             request.onerror = () => reject(request.error);

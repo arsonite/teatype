@@ -25,6 +25,8 @@
 
 export { findDirty, hashOf, syncCollection } from './engine';
 export type { iCollectionResult, iSyncOptions, tListing, tSeed, tSynced } from './engine';
+export { loadIdentity, scopedName } from './identity';
+export type { iIdentity } from './identity';
 export { createLocalStore } from './localStore';
 export type { iLocalStore } from './localStore';
 export { mergeItems } from './merge';

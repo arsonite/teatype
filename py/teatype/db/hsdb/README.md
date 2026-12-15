@@ -274,6 +274,21 @@ of many `get` calls, or add a Redis list-based RPC behind the same `HSDBClient` 
 The server has no authentication and exposes create/update/delete. It binds to `127.0.0.1` by default; do not expose it on other interfaces
 without adding auth. Model names from URLs are looked up in the registered-model dict (no dynamic import/eval).
 
+### Multi-user databases (tenancy)
+
+`hsdb.init('<name>', models=MODELS, tenancy=signed_header_owner('<assertion key file>'))` (`teatype/db/hsdb/tenancy.py`) makes a
+database per-user. Each model needs `user_id = HSDBAttribute(str, required=True)`.
+
+-   The server sets `user_id` on create (a client value is replaced), refuses to change it, hides it in responses, and answers
+    `404` for entries of other users and `401` for a request without a valid identity. Queries only see the own entries.
+-   The identity is a signed assertion (`X-Homepie-Assertion`, `v1.<user id>.<expires>.<hmac>`, 60 s) issued by homepie's auth
+    server and set by nginx, never a plain header. A missing or unreadable key file fails closed (`401`).
+-   Existing data is tagged by a migration (`user_id` stamped with `legacy_owner_id()`: `HSDB_LEGACY_OWNER_ID` or the
+    `legacy_owner` of homepie's `users.json`). Run the migration only after the auth server created the ids, and back up the
+    database first, it rewrites every entry file.
+-   Without `tenancy=` nothing changes (single-user, no checks).
+-   Tests: `py/tests/ci-cd/test_hsdb_tenancy.py`.
+
 ---
 
 ## 7. Migrations
