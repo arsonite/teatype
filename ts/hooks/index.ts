@@ -12,6 +12,10 @@ export type { TranslationDict, Translations } from './useTranslation';
 // Phone breakpoint
 export { useIsMobile } from './useIsMobile';
 
+// Hash routing (#/path?key=value)
+export { navigate, useFlag, useParam, useRoute, useSelected } from './useRoute';
+export type { tParams } from './useRoute';
+
 // Drag and drop that works with a finger
 export { usePointerDrag } from './usePointerDrag';
 export type { iPointerDrag } from './usePointerDrag';

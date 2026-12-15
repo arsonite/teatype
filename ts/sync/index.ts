@@ -34,3 +34,5 @@ export type { iCollection, tAnyCollection, tRow, tServerRow } from './types';
 export { default as useSync } from './useSync';
 export type { iAutoOptions, iConsistencyOptions, iSyncInfo, iSyncMeta, iSyncReport, iTracked, iUseSyncOptions, tSyncMode, tSyncStatus } from './useSync';
 export { usePersist } from './usePersist';
+export { defineCollection, newId, useTable } from './table';
+export type { iRow, iTable } from './table';

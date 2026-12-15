@@ -11,6 +11,7 @@ packages:
     - sync
     - toolkit
     - ../examples/*
+    - ../../knitpick
     - ../../lockkliye
     - ../../tickfit
 
