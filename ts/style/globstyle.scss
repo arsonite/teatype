@@ -129,3 +129,20 @@ body,
     height: 100%;
     width: 100%;
 }
+
+// An iPhone home screen app (black-translucent + viewport-fit=cover) shrinks its window by the status bar height when
+// the body is `position: fixed`, which cuts off the bottom of the page (e.g. the settings entry of the sidebar). So the
+// body is not fixed there: it is as high as the screen with overflow hidden and cannot scroll anyway. The heights are in
+// vh because % and dvh roots start one status bar short. The `:root` prefix wins over the base styles of an app.
+@media (display-mode: standalone), (display-mode: fullscreen) {
+    :root,
+    :root body,
+    :root #root {
+        height: 100vh;
+    }
+
+    :root body {
+        position: relative;
+        inset: auto;
+    }
+}
