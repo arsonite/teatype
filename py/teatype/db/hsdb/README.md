@@ -277,7 +277,7 @@ without adding auth. Model names from URLs are looked up in the registered-model
 ### Multi-user databases (tenancy)
 
 `hsdb.init('<name>', models=MODELS, tenancy=signed_header_owner('<assertion key file>'))` (`teatype/db/hsdb/tenancy.py`) makes a
-database per-user. Each model needs `user_id = HSDBAttribute(str, required=True)`.
+database per-user. `user_id` is an attribute of `HSDBModel` itself (optional), models declare nothing.
 
 -   The server sets `user_id` on create (a client value is replaced), refuses to change it, hides it in responses, and answers
     `404` for entries of other users and `401` for a request without a valid identity. Queries only see the own entries.

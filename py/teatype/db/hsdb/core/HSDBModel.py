@@ -44,6 +44,8 @@ class HSDBModel(ABC, metaclass=HSDBMeta):
     created_at = HSDBAttribute(dt,  computed=True)
     id         = HSDBAttribute(str, computed=True, unique=True)
     updated_at = HSDBAttribute(dt,  computed=True)
+    # Not required: a database hosted without tenancy never sets it, with tenancy the server fills it in on create
+    user_id    = HSDBAttribute(str, description='The user the entry belongs to, set by the server of a database with tenancy')
     
     def __init__(self,
                  data:dict=None,

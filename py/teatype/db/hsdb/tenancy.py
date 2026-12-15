@@ -26,7 +26,7 @@ Multi-user databases: every entry belongs to one user, a request only ever sees 
 
     hsdb.init('lockkliye', models=MODELS, tenancy=signed_header_owner('/var/lib/homepie/secrets/assertion.key'))
 
-Every model must then have the attribute `user_id = HSDBAttribute(str, required=True)`. The server fills it in on create
+Every model has the attribute `user_id` already (HSDBModel, optional, so databases without tenancy ignore it). The server fills it in on create
 (whatever the client sends is replaced), never lets it be written afterwards, does not show it in responses and answers 404
 for entries of other users, as if they did not exist. A request that does not say who it is gets 401.
 

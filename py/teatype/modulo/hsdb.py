@@ -78,8 +78,8 @@ class HSDB(ApplicationUnit):
         self.app.middleware('http')(self._limit_body)
         for model in models:
             if tenancy and tenancy.attribute not in model.schema()['attributes']:
-                raise ValueError(f'{model.__name__} needs the attribute "{tenancy.attribute}" = HSDBAttribute(str, required=True) '
-                                 f'to belong to a user, or the database must be hosted without tenancy')
+                raise ValueError(f'{model.__name__} has no attribute "{tenancy.attribute}" to hold the owner of an entry '
+                                 f'(HSDBModel has "user_id" already, a Tenancy with another attribute needs it on the model)')
         if cors_origins:
             self.app.add_middleware(CORSMiddleware, allow_origin_regex=cors_origins, allow_methods=['*'], allow_headers=['*'])
         self.hybrid_storage = HybridStorage(models=models, root_path=root_path, cold_mode=cold_mode, name=name)

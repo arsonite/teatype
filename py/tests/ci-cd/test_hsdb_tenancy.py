@@ -17,7 +17,7 @@ import os
 import pytest
 from fastapi.testclient import TestClient
 from teatype.db.hsdb.core import HSDBAttribute, HSDBModel, HSDBRelation
-from teatype.db.hsdb.tenancy import sign_assertion, signed_header_owner, verify_assertion
+from teatype.db.hsdb.tenancy import Tenancy, sign_assertion, signed_header_owner, verify_assertion
 from teatype.io.tempdir import tempdir
 from teatype.modulo.hsdb import HSDB
 
@@ -27,16 +27,11 @@ KEY = b'test-key'
 
 class Folder(HSDBModel):
     name = HSDBAttribute(str, required=True)
-    user_id = HSDBAttribute(str, required=True)
 
 class Note(HSDBModel):
     title = HSDBAttribute(str, required=True)
-    user_id = HSDBAttribute(str, required=True)
 
 Note.folder = HSDBRelation.ManyToOne(Folder)
-
-class NoOwner(HSDBModel):
-    name = HSDBAttribute(str, required=True)
 
 def _as(user:str) -> dict:
     return {'X-Homepie-Assertion': sign_assertion(KEY, user)}
@@ -107,7 +102,7 @@ def test_docs_are_off_and_big_bodies_are_refused(api):
     assert client.get('/openapi.json').status_code == 404
     assert client.post('/hsdb/Note', content=b'x', headers={**_as('alice'), 'Content-Length': str(26 * 1024 * 1024)}).status_code == 413
 
-def test_models_without_the_owner_attribute_are_refused():
+def test_a_tenancy_with_an_attribute_the_models_lack_is_refused():
     with tempdir(_SCRATCH) as folder:
-        with pytest.raises(ValueError, match='user_id'):
-            HSDB.create(name='tenancy-bad', models=[NoOwner], port=18997, root_path=folder, tenancy=signed_header_owner(os.path.join(folder, 'none')))
+        with pytest.raises(ValueError, match='owner'):
+            HSDB.create(name='tenancy-bad', models=[Folder], port=18997, root_path=folder, tenancy=Tenancy(lambda request: 'alice', attribute='owner'))
