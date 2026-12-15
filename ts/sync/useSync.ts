@@ -57,11 +57,14 @@ interface iAutoOptions {
  * so the app can keep the user from editing a state that is already outdated.
  * - collections: the ones that are compared. Parents are enough when every change of a child also changes its parent
  * - interval: how often the server is asked while the app is visible, besides coming back to the foreground
+ * - block: whether the app is kept from editing (outOfSync) while that happens. Without it the changes of other clients are
+ *   still fetched in the background, nothing is locked
  */
 interface iConsistencyOptions {
     enabled: boolean;
     collections: tAnyCollection[];
     interval?: number;
+    block?: boolean;
 }
 
 interface iSyncMeta {
@@ -380,7 +383,7 @@ const useSync = <S,>(options: iUseSyncOptions<S>) => {
         let release: ReturnType<typeof setTimeout> | undefined;
         if (mode === 'manual' || isOnline()) {
             // What was stored on the device may be old: it is not usable before the first sync, but a server that does not answer must not lock it
-            if (latest.current.options.consistency?.enabled) {
+            if (latest.current.options.consistency?.enabled && latest.current.options.consistency.block !== false) {
                 setOutOfSync(true);
                 release = setTimeout(() => setOutOfSync(false), STARTUP_BLOCK_MS);
                 void sync(mode === 'auto').finally(() => {
@@ -478,7 +481,8 @@ const useSync = <S,>(options: iUseSyncOptions<S>) => {
         checking.current = true;
         let blocked = false;
         let release: ReturnType<typeof setTimeout> | undefined;
-        if (blockAtOnce) {
+        const block = consistency.block !== false;
+        if (blockAtOnce && block) {
             blocked = true;
             setOutOfSync(true);
             // A server that does not answer must not lock the app
@@ -509,8 +513,10 @@ const useSync = <S,>(options: iUseSyncOptions<S>) => {
             }
             handledSignature.current = joined;
             clearTimeout(release);
-            blocked = true;
-            setOutOfSync(true);
+            if (block) {
+                blocked = true;
+                setOutOfSync(true);
+            }
             // Only pulling: what another client changed is fetched, nothing of this device is sent or deleted from here. The
             // changes made here are saved by the automatic saving, which does not overwrite newer rows either
             await sync(false);
@@ -526,10 +532,13 @@ const useSync = <S,>(options: iUseSyncOptions<S>) => {
     }, [sync]);
 
     const consistencyEnabled = !!options.consistency?.enabled;
+    const blocking = options.consistency?.block !== false;
     const checkInterval = options.consistency?.interval ?? CHECK_INTERVAL_MS;
     useEffect(() => {
-        if (!consistencyEnabled) {
+        if (!consistencyEnabled || !blocking) {
             setOutOfSync(false);
+        }
+        if (!consistencyEnabled) {
             return;
         }
         // Since when the app was out of sight or out of focus
@@ -556,7 +565,7 @@ const useSync = <S,>(options: iUseSyncOptions<S>) => {
             window.removeEventListener('blur', leave);
             window.removeEventListener('online', whenVisible);
         };
-    }, [consistencyEnabled, checkInterval, check]);
+    }, [consistencyEnabled, blocking, checkInterval, check]);
 
     return { dirty, meta, outOfSync, save, status, unsavedCount };
 };
