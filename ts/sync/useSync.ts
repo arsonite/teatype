@@ -120,6 +120,12 @@ interface iUseSyncOptions<S> {
     isExpendable?: (collection: string, item: object) => boolean;
     /** Local changes that lost against a newer server row: nothing is thrown away without a trace, keep them */
     onConflict?: (collection: string, items: object[]) => void;
+    /**
+     * A changed hash only counts as an edit if the time of that edit was recorded (see meta.changed). Without it, an app update that
+     * changes the rows, or anything that rewrites untouched entities on load, would make the whole device look like one big unsaved
+     * change that overwrites the server. A meta of another version is kept (ids and revs) instead of dropped, for the same reason
+     */
+    trustStamps?: boolean;
     auto?: iAutoOptions;
     consistency?: iConsistencyOptions;
     onSync?: (report: iSyncReport, info: iSyncInfo) => void;
@@ -139,6 +145,20 @@ const useSync = <S,>(options: iUseSyncOptions<S>) => {
         const stored = options.storedMeta as iSyncMeta | undefined;
         if (stored?.version === version) {
             return stored;
+        }
+        if (stored?.synced && options.trustStamps) {
+            // The row format changed: what is known about the server stays, only the hashes are of the old format
+            return {
+                ...stored,
+                version,
+                synced: Object.fromEntries(
+                    collections.map(({ name }) => [
+                        name,
+                        Object.fromEntries(Object.entries(stored.synced[name] ?? {}).map(([key, known]) => [key, { ...known, hash: '' }])),
+                    ]),
+                ),
+                seed: Object.fromEntries(collections.map(({ name }) => [name, stored.seed?.[name] ?? {}])),
+            };
         }
         const fresh = emptyMeta(version, collections);
         const seed = options.initialSeed?.();
@@ -161,7 +181,7 @@ const useSync = <S,>(options: iUseSyncOptions<S>) => {
     const { pushDelay = FAST_PUSH_DELAY_MS, maxPushDelay = Infinity, listing = 'known', refreshOnVisible = true } = options.auto ?? {};
 
     // Edits of children (blocks, sets) are expected to change their tracked parent as well, or be tracked themselves
-    const dirty = useMemo(
+    const rawDirty = useMemo(
         () =>
             Object.fromEntries(
                 tracked.map(({ collection, items }) => [
@@ -170,8 +190,24 @@ const useSync = <S,>(options: iUseSyncOptions<S>) => {
                 ]),
             ),
         // eslint-disable-next-line react-hooks/exhaustive-deps
-        [meta, ...tracked.map(({ items }) => items)],
+        [meta.synced, meta.seed, ...tracked.map(({ items }) => items)],
     );
+    // What counts as unsaved: with trustStamps only the entities whose edit was recorded (or that were never synced)
+    const dirty = useMemo(() => {
+        if (!options.trustStamps) {
+            return rawDirty;
+        }
+        return Object.fromEntries(
+            Object.entries(rawDirty).map(([name, entry]) => [
+                name,
+                {
+                    deleted: entry.deleted,
+                    dirty: new Set([...entry.dirty].filter((key) => !meta.synced[name]?.[key] || (meta.changed?.[name]?.[key]?.at ?? 0) > 0)),
+                },
+            ]),
+        );
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [rawDirty, meta.changed]);
     const unsavedCount = Object.values(dirty).reduce((sum, entry) => sum + entry.dirty.size + entry.deleted.length, 0);
     latest.current = { options, meta, status, unsaved: unsavedCount };
 
@@ -190,7 +226,7 @@ const useSync = <S,>(options: iUseSyncOptions<S>) => {
                 const key = collection.key(item);
                 const current = hashOf(collection, item);
                 hashes.set(key, current);
-                if (!dirty[collection.name].dirty.has(key)) {
+                if (!rawDirty[collection.name].dirty.has(key)) {
                     continue;
                 }
                 if (before[key]?.hash === current) {
@@ -210,7 +246,7 @@ const useSync = <S,>(options: iUseSyncOptions<S>) => {
             setMeta((previous) => ({ ...previous, changed: next }));
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [dirty]);
+    }, [rawDirty]);
 
     const signature = useMemo(() => {
         const parts: string[] = [];
@@ -249,6 +285,7 @@ const useSync = <S,>(options: iUseSyncOptions<S>) => {
                     changedAt: (item) => current.changedAtOf?.(collection.name, item, stampOf) ?? stampOf(collection.name, collection.key(item)),
                     isIntentionalDelete: (key) => current.isIntentionalDelete?.(collection.name, key) ?? false,
                     isExpendable: (item) => current.isExpendable?.(collection.name, item) ?? false,
+                    trustStamps: current.trustStamps,
                     protect,
                 };
                 const result = await syncCollection(

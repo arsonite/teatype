@@ -50,6 +50,9 @@ interface iSyncOptions {
     isExpendable?: (item: object) => boolean;
     // An earlier collection took its missing entities for a lost state, so the ones of the children are restored as well
     protect?: boolean;
+    // A hash that differs says nothing without a recorded local edit (changedAt 0): app updates and normalizing on load change hashes of
+    // untouched entities. Such an entity counts as unchanged, the server wins. Needs changedAt to be filled for real edits
+    trustStamps?: boolean;
 }
 
 type tStep<L> = { key: string; item?: L; step: 'keep' | 'pull' | 'push' };
@@ -113,6 +116,7 @@ const findDirty = <L extends object>(
     items: L[],
     synced: tSynced,
     seed: tSeed,
+    isUnedited?: (key: string) => boolean, // Synced entities without a recorded edit are clean whatever their hash says
 ): { dirty: Set<string>; deleted: string[] } => {
     const dirty = new Set<string>();
     const present = new Set<string>();
@@ -120,7 +124,7 @@ const findDirty = <L extends object>(
         const key = collection.key(item);
         const current = hashOf(collection, item);
         present.add(key);
-        if (synced[key]?.hash !== current && seed[key] !== current) {
+        if (synced[key]?.hash !== current && seed[key] !== current && !(synced[key] && isUnedited?.(key))) {
             dirty.add(key);
         }
     }
@@ -213,13 +217,16 @@ const syncCollection = async <L extends object>(
     // - on the server, missing here: this device is outdated, they are pulled instead of deleted there
     // Deletions the user did on purpose (isIntentionalDelete) are always sent
     const intentional = (key: string): boolean => options.isIntentionalDelete?.(key) ?? false;
+    // Unchanged since the last sync, by hash or (with trustStamps) because no edit of it was ever recorded
+    const unchangedSince = (item: L): boolean => {
+        const known = synced[collection.key(item)];
+        return !!known && (known.hash === hashOf(collection, item) || (!!options.trustStamps && (options.changedAt?.(item) ?? 0) === 0));
+    };
     const itemKeys = new Set(items.map((item) => collection.key(item)));
     const vanished = listing === 'server'
         ? items.filter((item) => {
-              const known = synced[collection.key(item)];
               return (
-                  known &&
-                  known.hash === hashOf(collection, item) &&
+                  unchangedSince(item) &&
                   !remote.has(collection.key(item)) &&
                   !options.isExpendable?.(item)
               );
@@ -240,7 +247,7 @@ const syncCollection = async <L extends object>(
         const row = remote.get(key);
         localKeys.add(key);
 
-        if (known && known.hash === current) {
+        if (known && unchangedSince(item)) {
             if (!row) {
                 if (guarded && !options.isExpendable?.(item)) {
                     delete nextSynced[key]; // Unknown to the server again: sent as new
@@ -249,6 +256,9 @@ const syncCollection = async <L extends object>(
                     delete nextSynced[key];
                 }
             } else {
+                if (row.rev === known.rev && known.hash !== current) {
+                    nextSynced[key] = { ...known, hash: current }; // Nothing was edited, this is the baseline now
+                }
                 plan.push({ key, item, step: row.rev === known.rev ? 'keep' : 'pull' });
             }
         } else if (seed[key] === current && remote.size > 0) {
