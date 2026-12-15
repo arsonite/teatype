@@ -158,6 +158,27 @@ def test_admin_changes_and_deletes_any_entry_but_not_its_owner(api):
     assert client.get(f'/hsdb/Folder/{alice}', headers=_as('alice')).status_code == 404
     assert client.delete(f'/hsdb-admin/Folder/{alice}', headers=_admin()).status_code == 404
 
+def test_admin_deletes_many_entries_at_once(api):
+    client, _ = api
+    ids = [client.post('/hsdb/Folder', json={'name': f'bulk-{number}'}, headers=_as('gina')).json()['id'] for number in range(3)]
+    answer = client.post('/hsdb-admin/Folder/bulk-delete', json={'ids': [*ids[:2], 'missing']}, headers=_admin()).json()
+    assert answer['deleted'] == 2 and [failure['id'] for failure in answer['failed']] == ['missing']
+    assert [row['id'] for row in client.get('/hsdb-admin/Folder?owner=gina', headers=_admin()).json()['rows']] == [ids[2]]
+    assert client.post('/hsdb-admin/Folder/bulk-delete', json={'ids': []}, headers=_admin()).status_code == 400
+    assert client.post('/hsdb-admin/Folder/bulk-delete', json={'ids': ids}, headers=_as('gina')).status_code == 401
+
+def test_admin_removes_everything_of_a_user_across_models(api):
+    client, _ = api
+    folder = client.post('/hsdb/Folder', json={'name': 'purge-me'}, headers=_as('hank')).json()['id']
+    client.post('/hsdb/Note', json={'title': 'purge-me', 'folder': folder}, headers=_as('hank'))
+    keep = client.post('/hsdb/Folder', json={'name': 'keep-me'}, headers=_as('ivy')).json()['id']
+    assert client.get('/hsdb-admin/owners', headers=_admin()).json()['owners']['hank'] == {'Folder': 1, 'Note': 1}
+    assert client.post('/hsdb-admin/purge', json={'owners': []}, headers=_admin()).status_code == 400
+    assert client.post('/hsdb-admin/purge', json={'owners': ['']}, headers=_admin()).status_code == 400 # Never the entries without owner
+    assert client.post('/hsdb-admin/purge', json={'owners': ['hank']}, headers=_admin()).json() == {'deleted': {'Folder': 1, 'Note': 1}}
+    assert 'hank' not in client.get('/hsdb-admin/owners', headers=_admin()).json()['owners']
+    assert client.get(f'/hsdb/Folder/{keep}', headers=_as('ivy')).status_code == 200
+
 def test_admin_keeps_relations_within_the_owner_of_the_entry(api):
     client, _ = api
     alice, bob = _seed(client)
@@ -175,6 +196,8 @@ def test_read_only_admin_can_look_but_not_touch(tmp_path):
         assert created in [row['id'] for row in client.get('/hsdb-admin/Folder', headers=_admin()).json()['rows']]
         assert client.patch(f'/hsdb-admin/Folder/{created}', json={'name': 'y'}, headers=_admin()).status_code == 403
         assert client.delete(f'/hsdb-admin/Folder/{created}', headers=_admin()).status_code == 403
+        assert client.post('/hsdb-admin/purge', json={'owners': ['x']}, headers=_admin()).status_code == 403
+        assert client.post('/hsdb-admin/Folder/bulk-delete', json={'ids': [created]}, headers=_admin()).status_code == 403
         assert client.get('/hsdb-admin/Folder').status_code == 401
 
 def test_a_database_without_admin_has_no_admin_routes():

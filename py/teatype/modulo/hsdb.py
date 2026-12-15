@@ -567,7 +567,51 @@ class HSDB(ApplicationUnit):
             log(f'HSDB "{self.name}": administrator {administrator} deleted {model} {id}')
             return result
 
+        def owners(request:Request) -> dict:
+            admin.resolve(request)
+            found = {}
+            for name, model_class in self._models.items():
+                for entry in self._admin_entries(model_class):
+                    counts = found.setdefault(self._admin_owner(entry) or '', {}) # '': entries without an owner
+                    counts[name] = counts.get(name, 0) + 1
+            return {'owners': found}
+
+        def purge(data:dict, request:Request) -> dict:
+            administrator = writable(request)
+            wanted = data.get('owners')
+            if not isinstance(wanted, list) or not wanted or not all(isinstance(owner, str) and owner for owner in wanted):
+                raise HTTPException(400, 'owners is a list of user ids')
+            wanted = set(wanted)
+            deleted = {}
+            for name, model_class in self._models.items():
+                found = [entry for entry in self._admin_entries(model_class) if self._admin_owner(entry) in wanted]
+                for entry in found:
+                    self._delete_entry(name, entry.id, self._admin_owner(entry))
+                if found:
+                    deleted[name] = len(found)
+            log(f'HSDB "{self.name}": administrator {administrator} deleted everything of {len(wanted)} user(s): {deleted}')
+            return {'deleted': deleted}
+
+        def bulk_delete(model:str, data:dict, request:Request) -> dict:
+            administrator = writable(request)
+            self._model(model)
+            ids = data.get('ids')
+            if not isinstance(ids, list) or not 0 < len(ids) <= 500 or not all(isinstance(entry_id, str) for entry_id in ids):
+                raise HTTPException(400, 'ids is a list of 1-500 entry ids')
+            deleted, failed = 0, []
+            for entry_id in ids:
+                try:
+                    self._delete_entry(model, entry_id, self._admin_owner(self._entry(model, entry_id)))
+                    deleted += 1
+                except HTTPException as exc:
+                    failed.append({'id': entry_id, 'error': exc.detail})
+            log(f'HSDB "{self.name}": administrator {administrator} deleted {deleted} {model} entries')
+            return {'deleted': deleted, 'failed': failed}
+
         self.add_route('/hsdb-admin', overview)
+        self.add_route('/hsdb-admin/owners', owners) # Before /hsdb-admin/{model}, which would otherwise swallow it
+        self.add_route('/hsdb-admin/purge', purge, methods=['POST'])
+        self.add_route('/hsdb-admin/{model}/bulk-delete', bulk_delete, methods=['POST'])
         self.add_route('/hsdb-admin/{model}', entries)
         self.add_route('/hsdb-admin/{model}/{id}', update, methods=['PATCH'])
         self.add_route('/hsdb-admin/{model}/{id}', delete, methods=['DELETE'])
