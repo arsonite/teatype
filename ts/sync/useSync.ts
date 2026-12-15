@@ -174,6 +174,9 @@ const useSync = <S,>(options: iUseSyncOptions<S>) => {
     const latest = useRef({ options, meta, status, unsaved: 0 });
     const running = useRef(false);
     const queued = useRef(false);
+    // The result of a sync is applied to the state, but the app only reads that state after the next render. A sync that starts
+    // before it would see the entities it just pulled as missing here and delete them on the server
+    const rendered = useRef(true);
     // The changes the last failed attempt tried to send, they are not tried again until something changes
     const failedSignature = useRef<string | null>(null);
     // Since when changes are waiting, the delay of an automatic save is cut short by the maximum
@@ -261,7 +264,7 @@ const useSync = <S,>(options: iUseSyncOptions<S>) => {
 
     const sync = useCallback(async (push: boolean, listing: tListing = 'server'): Promise<iSyncReport> => {
         const report: iSyncReport = { ok: false, pushed: 0, pulled: 0, removed: 0, overwritten: 0, failed: 0 };
-        if (running.current) {
+        if (running.current || !rendered.current) {
             queued.current ||= push;
             return { ...report, busy: true };
         }
@@ -282,7 +285,7 @@ const useSync = <S,>(options: iUseSyncOptions<S>) => {
             let protect = false;
             for (const collection of current.collections) {
                 const syncOptions: iSyncOptions = {
-                    changedAt: (item) => current.changedAtOf?.(collection.name, item, stampOf) ?? stampOf(collection.name, collection.key(item)),
+                    changedAt: (item) => current.changedAtOf?.(collection.name, item, stampOf) || stampOf(collection.name, collection.key(item)),
                     isIntentionalDelete: (key) => current.isIntentionalDelete?.(collection.name, key) ?? false,
                     isExpendable: (item) => current.isExpendable?.(collection.name, item) ?? false,
                     trustStamps: current.trustStamps,
@@ -328,6 +331,7 @@ const useSync = <S,>(options: iUseSyncOptions<S>) => {
             setMeta(nextMeta);
             // A sync that was queued starts before the next render, it must not begin with the meta this one began with
             latest.current.meta = nextMeta;
+            rendered.current = false;
             setStatus('idle');
 
             const succeeded = { ...report, ok: true };
@@ -354,12 +358,21 @@ const useSync = <S,>(options: iUseSyncOptions<S>) => {
             return failed;
         } finally {
             running.current = false;
-            if (queued.current) {
+            // After a successful sync the effect below runs it, once the state is rendered
+            if (queued.current && rendered.current) {
                 queued.current = false;
                 void sync(true);
             }
         }
     }, []);
+
+    useEffect(() => {
+        rendered.current = true;
+        if (queued.current && !running.current) {
+            queued.current = false;
+            void sync(true);
+        }
+    });
 
     // On start and when the connection returns. Manual only pulls, nothing is sent without save()
     useEffect(() => {
