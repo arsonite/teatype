@@ -103,7 +103,7 @@ const isNotFound = (error: unknown): boolean => (error as { status?: number }).s
 
 const isMissingRoute = (error: unknown): boolean => [404, 405].includes((error as { status?: number }).status ?? 0);
 
-// How many entities that vanish or are deleted in one sync make the sync suspicious: at least 3 and a quarter of what is known
+// How many entities that vanish (from an empty server) or are deleted in one sync make the sync suspicious: at least 3, and a quarter of what is known for deletions
 const GUARD_MIN = 3;
 const GUARD_SHARE = 0.25;
 
@@ -135,6 +135,8 @@ const findDirty = <L extends object>(
  * - local entity unchanged since the last sync: the server wins (changed or deleted elsewhere)
  * - local entity changed or never synced: pushed if `push`, otherwise kept as it is
  * - server row without local entity: new from elsewhere if never synced here, otherwise it was deleted locally
+ * - local entity unchanged and gone from the server: deleted or replaced elsewhere, it is dropped (only a server without
+ *   any row of the collection counts as lost data, then the entities are sent again)
  * - an unchanged first-run placeholder is dropped as soon as the server has data of its own
  *
  * With listing 'known' nothing is pulled and the server is only written to.
@@ -205,7 +207,9 @@ const syncCollection = async <L extends object>(
     let overwritten = 0;
 
     // Many entities that are gone on one side at once are not what a user does, it is a state that is lost or outdated:
-    // - unchanged here, missing on the server: the server lost them, they are sent again instead of dropped here
+    // - unchanged here, and the server has nothing of the collection at all: the server was wiped, they are sent again
+    //   instead of dropped here. A server that has other rows is not wiped: entities missing there were deleted or
+    //   replaced elsewhere, sending the old ones again would bring back what was removed (duplicates of old notes)
     // - on the server, missing here: this device is outdated, they are pulled instead of deleted there
     // Deletions the user did on purpose (isIntentionalDelete) are always sent
     const intentional = (key: string): boolean => options.isIntentionalDelete?.(key) ?? false;
@@ -227,7 +231,7 @@ const syncCollection = async <L extends object>(
     const limit = Math.max(GUARD_MIN, Math.ceil(Object.keys(synced).length * GUARD_SHARE));
     const guarded =
         !!options.protect ||
-        (!!collection.guard && (vanished >= limit || missingHere >= limit));
+        (!!collection.guard && ((remote.size === 0 && vanished >= GUARD_MIN) || missingHere >= limit));
 
     for (const item of items) {
         const key = collection.key(item);

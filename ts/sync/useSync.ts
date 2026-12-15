@@ -25,6 +25,8 @@ const FAST_PUSH_DELAY_MS = 800;
 const RETRY_INTERVAL_MS = 15_000;
 const CHECK_INTERVAL_MS = 10_000;
 const STARTUP_BLOCK_MS = 4_000;
+// Coming back to the app after this long, it is blocked until the server was asked (it may have changed meanwhile)
+const AWAY_BLOCK_AFTER_MS = 5_000;
 
 type tSyncStatus = 'idle' | 'syncing' | 'offline';
 
@@ -328,7 +330,7 @@ const useSync = <S,>(options: iUseSyncOptions<S>) => {
         let release: ReturnType<typeof setTimeout> | undefined;
         if (mode === 'manual' || isOnline()) {
             // What was stored on the device may be old: it is not usable before the first sync, but a server that does not answer must not lock it
-            if (latest.current.options.consistency?.enabled && latest.current.unsaved === 0) {
+            if (latest.current.options.consistency?.enabled) {
                 setOutOfSync(true);
                 release = setTimeout(() => setOutOfSync(false), STARTUP_BLOCK_MS);
                 void sync(mode === 'auto').finally(() => {
@@ -415,13 +417,23 @@ const useSync = <S,>(options: iUseSyncOptions<S>) => {
     // that rows exist on the server which a sync cannot take over
     const handledSignature = useRef<string | null>(null);
 
-    const check = useCallback(async () => {
+    // `blockAtOnce`: the app is blocked while the server is asked, not only once it is known to differ. For coming back
+    // to the app, where what is on screen may be outdated and must not be edited meanwhile
+    const check = useCallback(async (blockAtOnce = false) => {
         const { options: current, meta: known } = latest.current;
         const consistency = current.consistency;
         if (!consistency?.enabled || running.current || checking.current || !isOnline()) {
             return;
         }
         checking.current = true;
+        let blocked = false;
+        let release: ReturnType<typeof setTimeout> | undefined;
+        if (blockAtOnce) {
+            blocked = true;
+            setOutOfSync(true);
+            // A server that does not answer must not lock the app
+            release = setTimeout(() => setOutOfSync(false), STARTUP_BLOCK_MS);
+        }
         try {
             const lists = await Promise.all(
                 consistency.collections.map((collection) => collection.api.fetchAll<tServerRow>({ fields: ['rev'] })),
@@ -446,21 +458,19 @@ const useSync = <S,>(options: iUseSyncOptions<S>) => {
                 return;
             }
             handledSignature.current = joined;
+            clearTimeout(release);
+            blocked = true;
+            setOutOfSync(true);
             // Only pulling: what another client changed is fetched, nothing of this device is sent or deleted from here. The
             // changes made here are saved by the automatic saving, which does not overwrite newer rows either
-            if (latest.current.unsaved > 0) {
-                await sync(false);
-                return;
-            }
-            setOutOfSync(true);
-            try {
-                await sync(false);
-            } finally {
-                setOutOfSync(false);
-            }
+            await sync(false);
         } catch {
             // The server cannot be reached, the retry of the offline status takes over
         } finally {
+            clearTimeout(release);
+            if (blocked) {
+                setOutOfSync(false);
+            }
             checking.current = false;
         }
     }, [sync]);
@@ -472,15 +482,28 @@ const useSync = <S,>(options: iUseSyncOptions<S>) => {
             setOutOfSync(false);
             return;
         }
-        const whenVisible = () => document.visibilityState === 'visible' && void check();
-        const timer = setInterval(whenVisible, checkInterval);
+        // Since when the app was out of sight or out of focus
+        let awaySince: number | null = document.visibilityState === 'visible' ? null : Date.now();
+        const leave = () => (awaySince ??= Date.now());
+        const whenVisible = () => {
+            if (document.visibilityState !== 'visible') {
+                leave();
+                return;
+            }
+            const away = awaySince !== null && Date.now() - awaySince > AWAY_BLOCK_AFTER_MS;
+            awaySince = null;
+            void check(away);
+        };
+        const timer = setInterval(() => document.visibilityState === 'visible' && void check(), checkInterval);
         document.addEventListener('visibilitychange', whenVisible);
         window.addEventListener('focus', whenVisible);
+        window.addEventListener('blur', leave);
         window.addEventListener('online', whenVisible);
         return () => {
             clearInterval(timer);
             document.removeEventListener('visibilitychange', whenVisible);
             window.removeEventListener('focus', whenVisible);
+            window.removeEventListener('blur', leave);
             window.removeEventListener('online', whenVisible);
         };
     }, [consistencyEnabled, checkInterval, check]);
