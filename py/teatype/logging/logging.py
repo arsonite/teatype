@@ -182,9 +182,50 @@ def _format(message:any,
     
     return formatted_message
 
-def err(message:str,
-        *,
+def _flush() -> None:
+    """
+    Flushes all handlers of the global logger.
+    """
+    for handler in logger.handlers:
+        handler.flush()
+
+def _join_args(args:tuple, prettify:bool=False, max_line_length:int=80) -> any:
+    """
+    Joins print-style positional arguments into a single message.
+
+    A single argument is returned untouched (unless prettified), multiple arguments are
+    converted with str() (dicts, lists, etc. included) and concatenated with a space.
+    If prettify is True, non-string arguments are pretty-printed and long lines are truncated.
+
+    Args:
+        args (tuple): The positional arguments passed to the log function.
+        prettify (bool, optional): If True, pretty-prints non-string arguments. Defaults to False.
+        max_line_length (int, optional): Maximum line length of prettified output. Defaults to 80.
+
+    Returns:
+        any: The single message, or the concatenated message string.
+    """
+    if not prettify:
+        if len(args) == 1:
+            return args[0]
+        return ' '.join(map(str, args))
+
+    parts = []
+    multiline = False
+    for arg in args:
+        if isinstance(arg, str):
+            parts.append(arg)
+            continue
+        lines = pformat(arg, indent=2).split('\n')
+        lines = [f'{line[:max_line_length]}...' if len(line) > max_line_length else line for line in lines]
+        multiline = multiline or len(lines) > 1
+        parts.append('\n'.join(lines))
+    # Keep multi-line structures on their own lines instead of gluing them to a preceding label
+    return ('\n' if multiline else ' ').join(parts)
+
+def err(*args:any,
         exit=False,
+        flush:bool=False,
         include_symbol:bool=False,
         pad_before:int=None,
         pad_after:int=None,
@@ -197,7 +238,8 @@ def err(message:str,
     Logs an error message and optionally includes the traceback of the current exception.
 
     Args:
-        message (str): The error message to be logged.
+        *args (any): The error message(s) to be logged. Multiple values (dicts included) are converted with str() and joined by a space.
+        flush (bool, optional): If True, flushes the log handlers after logging. Defaults to False.
         pad_before (int , optional): Number of blank lines to add before the message. Defaults to None.
         pad_after (int , optional): Number of blank lines to add after the message. Defaults to None.
         raise_exception (Exception, optional): If specified, raises the provided exception with the error message.
@@ -208,6 +250,8 @@ def err(message:str,
     Returns:
         int: Returns 1 to indicate an error has occurred.
     """
+    message = _join_args(args)
+    
     # Retrieve the current exception information from the system
     exc_info = sys.exc_info()
     
@@ -257,6 +301,9 @@ def err(message:str,
     if pad_after:
         println(pad_after) # Print a blank line to add padding below the message
         
+    if flush or exit:
+        _flush()
+        
     if exit:
         # If the exit flag is set, exit the program with an error code
         sys.exit(1)
@@ -302,6 +349,7 @@ def hint(message:str,
 # TODO: Allow args like in print and the rest as kwargs
 def log(*args:any,
         color:XTerm.Colors='default',
+        flush:bool=False,
         pad_after:int=None,
         pad_before:int=None,
         prettify:bool=False,
@@ -316,47 +364,20 @@ def log(*args:any,
     successful logging.
     
     Args:
-        message (any, optional): The message to be logged. Defaults to ''.
+        *args (any): The message(s) to be logged. Multiple values (dicts included) are converted with str() and joined by a space, like print.
         color (Colors=Literal['black', 'blue', 'cyan', 'gray', 'green', 'magenta', 'red', 'white', 'yellow', 'light_black', 'light_blue', 'light_cyan', 'light_green', 'light_magenta', 'light_red', 'light_white', 'light_yellow'], optional): The color to apply to the message. Defaults to 'default'.
+        flush (bool, optional): If True, flushes the log handlers after logging. Defaults to False.
         pad_after (int , optional): Number of blank lines to add after the message. Defaults to None.
         pad_before (int , optional): Number of blank lines to add before the message. Defaults to None.
         prettify (bool, optional): If True, formats complex objects into a pretty-printed string. Defaults to False.
         verbose (bool, optional): If True, includes caller's filename and line number in the log message. Defaults to False.
     """
-    if len(args) == 1:
-        message = args[0]
-    else:
-        message = ' '.join(map(str, args))
-        
-    # Format the message with optional padding and verbosity
-    log_message = _format(message,
-                          verbose=verbose,
-                          pad_before=pad_before)
+    message = _join_args(args, prettify=prettify)
     
-    # Check if prettify flag is set to True to format the message for better readability
-    if prettify:
-        # Use pprint's pformat to convert complex objects into a formatted string with indentation
-        pretty_string = pformat(message, indent=2)
-        
-        # Split the pretty-printed string into individual lines for processing
-        lines = pretty_string.split('\n')
-        
-        MAX_LENGTH = 80 # Define the maximum allowed length for each line
-        truncated_lines = [] # Initialize a list to hold processed lines
-        
-        # Iterate over each line in the pretty-printed message
-        for line in lines:
-            # Check if the current line exceeds the maximum length
-            if len(line) > MAX_LENGTH:
-                # Truncate the line and append an ellipsis to indicate continuation
-                truncated_line = line[:MAX_LENGTH] + '...'
-                truncated_lines.append(truncated_line)
-            else:
-                # If the line is within the limit, append it as is
-                truncated_lines.append(line)
-        
-        # Join the processed lines back into a single string separated by newline characters
-        log_message = '\n'.join(truncated_lines)
+    # Format the message with optional padding and verbosity
+    log_message = str(_format(message,
+                              verbose=verbose,
+                              pad_before=pad_before))
 
     if tab > 0:
         log_message = f'{"    " * tab}{log_message}'
@@ -368,6 +389,9 @@ def log(*args:any,
     # Add a blank line after the message if pad_after is specified and greater than 0
     if pad_after:
         println(pad_after) # Print a blank line to add padding below the message
+        
+    if flush:
+        _flush()
     
 def println(amount:int=1) -> None:
     """
