@@ -14,6 +14,7 @@
 import inspect
 import logging
 import traceback as traceback_exc
+
 # import logging.handlers
 import os
 import re
@@ -21,6 +22,7 @@ import sys
 from datetime import datetime
 from pprint import pformat
 from typing import Literal
+
 # Third-party imports
 from teatype.enum import XTerm
 from teatype.toolkit import colorwrap
