@@ -362,10 +362,11 @@ def shell(command:str,
         # If an exception is raised, return the exit code 1 as a failsafe
         # Sometimes the command may fail due to a non-zero exit code, but still return
         # an exit code of 0. In such cases, the exception will be caught and the exit code will be set to 1.
-        if return_stdout:
-            str(exc)
-        else:
-            output.returncode = 1
+        # subprocess.run may have raised before assigning output (e.g. invalid cwd, timeout)
+        output = subprocess.CompletedProcess(args=command,
+                                             returncode=1,
+                                             stdout=str(exc) if return_stdout else None,
+                                             stderr=None)
     
     if return_output:
         # If return_output is True, return the original response object
