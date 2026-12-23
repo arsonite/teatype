@@ -16,6 +16,10 @@ export { useIsMobile } from './useIsMobile';
 export { navigate, useFlag, useParam, useRoute, useSelected } from './useRoute';
 export type { tParams } from './useRoute';
 
+// Download state of a model that runs on the device
+export { useModelDownload } from './useModelDownload';
+export type { iModelDownload, iModelEngine } from './useModelDownload';
+
 // Drag and drop that works with a finger
 export { usePointerDrag } from './usePointerDrag';
 export type { iPointerDrag } from './usePointerDrag';

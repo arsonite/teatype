@@ -26,6 +26,7 @@ export { TeaIcon } from './TeaIcon';
 export { TeaInfotip } from './TeaInfotip';
 export { TeaInput, TeaSelect, TeaTextarea } from './input/TeaInput';
 export { TeaModal } from './TeaModal';
+export { TeaModelRow } from './TeaModelRow';
 export { TeaNav } from './app/TeaNav';
 export { TeaPage } from './app/TeaPage';
 export { TeaPanel } from './TeaPanel';
