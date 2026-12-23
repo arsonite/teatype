@@ -162,4 +162,88 @@ const pinViewport = (): (() => void) => {
     };
 };
 
-export { edgeSwipe, lockGestures, pinViewport, swipeLeft };
+const FIELDS = 'input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), textarea, select, [contenteditable="true"]';
+
+/** The nearest parent that scrolls, which is what has to move to bring a field into view (the page itself never scrolls) */
+const scroller = (element: Element): HTMLElement | null => {
+    for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+        const { overflowY } = getComputedStyle(parent);
+        if ((overflowY === 'auto' || overflowY === 'scroll') && parent.scrollHeight > parent.clientHeight) {
+            return parent;
+        }
+    }
+    return null;
+};
+
+/**
+ * Keeps a field that is being typed in above the keyboard. Safari does not shrink the page for the keyboard, it covers
+ * the bottom, so a field there stays hidden or the page jumps around trying to show it. The height the keyboard takes is
+ * set as `--keyboard` on the root (add it to the bottom padding of what scrolls, and to what is fixed to the bottom) and
+ * the container of the focused field is scrolled until the field is in the middle of what is left. Returns the function
+ * that undoes it.
+ */
+const keepFocusVisible = (): (() => void) => {
+    const viewport = window.visualViewport;
+    if (!viewport) {
+        return () => undefined;
+    }
+    let timer = 0;
+    const measure = () => {
+        // A pinch zoom shrinks the visual viewport too, and a few pixels are no keyboard
+        const covered = viewport.scale <= 1.01 ? window.innerHeight - viewport.height - viewport.offsetTop : 0;
+        document.documentElement.style.setProperty('--keyboard', `${covered > 120 ? Math.round(covered) : 0}px`);
+    };
+    const reveal = () => {
+        const field = document.activeElement;
+        if (!(field instanceof HTMLElement) || !field.matches(FIELDS)) {
+            return;
+        }
+        measure();
+        // The padding that makes room is in place after the next frame
+        window.requestAnimationFrame(() => {
+            const parent = scroller(field);
+            if (!parent) {
+                return;
+            }
+            const box = field.getBoundingClientRect();
+            const edge = parent.getBoundingClientRect();
+            const top = Math.max(edge.top, viewport.offsetTop);
+            const bottom = Math.min(edge.bottom, viewport.offsetTop + viewport.height);
+            const middle = (top + bottom) / 2;
+            if (box.bottom > bottom - 16 || box.top < top + 16) {
+                parent.scrollTo({ behavior: 'smooth', top: parent.scrollTop + (box.top + box.height / 2 - middle) });
+            }
+        });
+    };
+    const revealSoon = () => {
+        window.clearTimeout(timer);
+        reveal();
+        // The keyboard going away leaves no focus, and it must not stay in --keyboard (the screen would stay short)
+        measure();
+        // The keyboard slides in for a while, the size is final after it
+        timer = window.setTimeout(() => {
+            reveal();
+            measure();
+        }, 350);
+    };
+    const onFocusOut = () => {
+        window.clearTimeout(timer);
+        timer = window.setTimeout(measure, 100);
+    };
+
+    measure();
+    document.addEventListener('focusin', revealSoon);
+    window.addEventListener('focusout', onFocusOut);
+    viewport.addEventListener('resize', revealSoon);
+    viewport.addEventListener('scroll', measure);
+
+    return () => {
+        window.clearTimeout(timer);
+        document.removeEventListener('focusin', revealSoon);
+        window.removeEventListener('focusout', onFocusOut);
+        viewport.removeEventListener('resize', revealSoon);
+        viewport.removeEventListener('scroll', measure);
+    };
+};
+
+export { edgeSwipe, keepFocusVisible, lockGestures, pinViewport, swipeLeft };
